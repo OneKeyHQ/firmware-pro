@@ -31,7 +31,8 @@ class CoinJoinAuthorization:
         coordinator = utils.empty_bytearray(1 + len(self.params.coordinator.encode()))
         write_bytes_prefixed(coordinator, self.params.coordinator.encode())
         return (
-            len(msg.address_n) >= BIP32_WALLET_DEPTH
+            self.params.max_rounds > 0
+            and len(msg.address_n) >= BIP32_WALLET_DEPTH
             and msg.address_n[:-BIP32_WALLET_DEPTH] == self.params.address_n
             and msg.coin_name == self.params.coin_name
             and msg.script_type == self.params.script_type
@@ -52,7 +53,10 @@ class CoinJoinAuthorization:
             return False
 
         self.params.max_rounds -= 1
+        # Persist exhaustion before clear(), which may silently fail on the SE backend.
         authorization.set(self.params)
+        if self.params.max_rounds == 0:
+            authorization.clear()
         return True
 
 
