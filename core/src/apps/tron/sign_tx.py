@@ -70,6 +70,14 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
         if data is None:
             raise wire.DataError("Invalid Tron contract call data")
 
+        if contract.trigger_smart_contract.call_value:
+            await layout.require_confirm_tx(
+                ctx,
+                owner_address,
+                contract.trigger_smart_contract.contract_address,
+                contract.trigger_smart_contract.call_value,
+            )
+
         if (
             data[:16]
             == b"\xa9\x05\x9c\xbb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
