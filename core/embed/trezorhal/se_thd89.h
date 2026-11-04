@@ -69,6 +69,12 @@ secbool se_get_sn(char **serial);
 int se_get_version(uint8_t addr, char *ver, uint16_t in_len);
 secbool se_all_versions_at_least(uint8_t required_major, uint8_t required_minor,
                                  uint8_t required_patch);
+// Versions use the MCU/SE image header representation (major in the low byte).
+// A nonzero image_locations slot selects that chip's version from the package.
+secbool se_upgrade_versions_at_least(uint32_t minimum,
+                                     const uint32_t image_versions[4],
+                                     const uint8_t image_locations[4],
+                                     bool reject_se1_downgrade);
 int se_get_build_id(uint8_t addr, char *build_id, uint16_t in_len);
 int se_get_hash(uint8_t addr, uint8_t *hash, uint16_t in_len);
 int se_get_boot_version(uint8_t addr, char *ver, uint16_t in_len);

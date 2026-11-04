@@ -580,44 +580,6 @@ update_info_t update_info = {0};
 
 #define UPDATE_INFO_FILE "0:update_res"
 
-static secbool check_se_version(void)
-{
-
-    if ( update_info.mcu_update_info.se_minimum_version != 0 )
-    {
-        char* se_version = se01_get_version();
-
-        // SE have new version
-        if ( update_info.se_new_version != 0 )
-        {
-            const char* se_new_version = format_ver("%d.%d.%d", update_info.se_new_version);
-
-            // check SE new version is greater than current version
-            if ( compare_str_version(se_new_version, se_version) < 0 )
-            {
-                return secfalse;
-            }
-
-            if ( version_compare(update_info.se_new_version, update_info.mcu_update_info.se_minimum_version) <
-                 0 )
-            {
-                return secfalse;
-            }
-        }
-        else
-        {
-            const char* se_minimum_version =
-                format_ver("%d.%d.%d", update_info.mcu_update_info.se_minimum_version);
-
-            if ( compare_str_version(se_version, se_minimum_version) < 0 )
-            {
-                return secfalse;
-            }
-        }
-    }
-    return sectrue;
-}
-
 static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_t buffer_len)
 {
     vendor_header file_vhdr;
@@ -716,6 +678,7 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 return -1;
             });
 
+            update_info.mcu_update_info.se_minimum_version = file_hdr.se_minimum_version;
             update_info.mcu_update_info.vendor_changed = sectrue;
             update_info.mcu_update_info.wipe_required = sectrue;
             update_info.mcu_update_info.purpose_changed = secfalse;
@@ -738,7 +701,6 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                     {
                         // vendor identity match
                         update_info.mcu_update_info.vendor_changed = secfalse;
-                        update_info.mcu_update_info.se_minimum_version = file_hdr.se_minimum_version;
 
                         if ( current_hdr.purpose != file_hdr.purpose )
                         {
@@ -825,25 +787,20 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 send_failure(iface_num, FailureType_Failure_ProcessError, "SE firmware length error!");
                 return -1;
             }
-            char* se_version = NULL;
-            uint8_t index = 0;
-            switch ( thd89_hdr.i2c_address << 1 )
+            uint32_t address = (uint32_t)thd89_hdr.i2c_address << 1;
+            uint8_t index;
+            switch ( address )
             {
             case THD89_1ST_ADDRESS:
-                update_info.se_new_version = thd89_hdr.version;
-                se_version = se01_get_version();
                 index = 0;
                 break;
             case THD89_2ND_ADDRESS:
-                se_version = se02_get_version();
                 index = 1;
                 break;
             case THD89_3RD_ADDRESS:
-                se_version = se03_get_version();
                 index = 2;
                 break;
             case THD89_4TH_ADDRESS:
-                se_version = se04_get_version();
                 index = 3;
                 break;
             default:
@@ -851,24 +808,27 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 return -1;
             }
 
-            strncpy(
-                update_info.items[update_info.item_count].current_version, se_version,
-                sizeof(update_info.items[update_info.item_count].current_version)
-            );
-            strncpy(
-                update_info.items[update_info.item_count].new_version,
-                format_ver("%d.%d.%d", thd89_hdr.version),
-                sizeof(update_info.items[update_info.item_count].new_version)
-            );
-
             if ( update_info.se_address[index] == 0 )
             {
-                update_info.items[update_info.item_count].type = UPDATE_SE;
-                update_info.items[update_info.item_count].offset = p_data - buffer;
-                update_info.items[update_info.item_count].length = thd89_hdr.codelen + IMAGE_HEADER_SIZE;
+                update_item_t* item = &update_info.items[update_info.item_count];
+                int version_len =
+                    se_get_version(address, item->current_version, sizeof(item->current_version) - 1);
+                if ( version_len <= 0 || version_len >= (int)sizeof(item->current_version) )
+                {
+                    strcpy(item->current_version, "unknown");
+                }
+                else
+                {
+                    item->current_version[version_len] = '\0';
+                }
+                strncpy(item->new_version, format_ver("%d.%d.%d", thd89_hdr.version), sizeof(item->new_version));
+                item->type = UPDATE_SE;
+                item->offset = p_data - buffer;
+                item->length = thd89_hdr.codelen + IMAGE_HEADER_SIZE;
                 update_info.item_count++;
                 update_info.se_location[index] = update_info.item_count;
-                update_info.se_address[index] = thd89_hdr.i2c_address << 1;
+                update_info.se_address[index] = address;
+                update_info.se_new_versions[index] = thd89_hdr.version;
                 update_info.se_count++;
             }
             p_data += thd89_hdr.codelen + IMAGE_HEADER_SIZE;
@@ -938,7 +898,10 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
         send_failure(iface_num, FailureType_Failure_ProcessError, "Update file unknown type!");
         return -1;
     }
-    if ( !check_se_version() )
+    if ( se_upgrade_versions_at_least(
+             update_info.mcu_update_info.se_minimum_version, update_info.se_new_versions,
+             update_info.se_location, update_info.mcu_update_info.vendor_changed == secfalse
+         ) != sectrue )
     {
         send_failure(iface_num, FailureType_Failure_ProcessError, "SE version mismatch!");
         return -1;

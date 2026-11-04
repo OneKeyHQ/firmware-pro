@@ -1045,85 +1045,6 @@ int se_get_version(uint8_t addr, char *ver, uint16_t in_len) {
   return _se_get_ver_info(addr, 0x00, (uint8_t *)ver, in_len);
 }
 
-static secbool se_parse_version_component(const char **cursor,
-                                          uint8_t *component) {
-  uint16_t value = 0;
-  bool has_digit = false;
-
-  while (**cursor >= '0' && **cursor <= '9') {
-    value = value * 10U + (uint8_t)(**cursor - '0');
-    if (value > UINT8_MAX) {
-      return secfalse;
-    }
-    has_digit = true;
-    (*cursor)++;
-  }
-  if (!has_digit) {
-    return secfalse;
-  }
-  *component = (uint8_t)value;
-  return sectrue;
-}
-
-static secbool se_version_is_at_least(const char *version,
-                                      uint8_t required_major,
-                                      uint8_t required_minor,
-                                      uint8_t required_patch) {
-  uint8_t components[4] = {0};
-  const char *cursor = version;
-
-  if (cursor == NULL) {
-    return secfalse;
-  }
-  for (uint8_t index = 0; index < 4; index++) {
-    if (se_parse_version_component(&cursor, &components[index]) != sectrue) {
-      return secfalse;
-    }
-    if (*cursor == '\0') {
-      if (index < 2) {
-        return secfalse;
-      }
-      break;
-    }
-    if (*cursor != '.' || index == 3) {
-      return secfalse;
-    }
-    cursor++;
-  }
-  if (components[0] != required_major) {
-    return sectrue * (components[0] > required_major);
-  }
-  if (components[1] != required_minor) {
-    return sectrue * (components[1] > required_minor);
-  }
-  return sectrue * (components[2] >= required_patch);
-}
-
-secbool se_all_versions_at_least(uint8_t required_major, uint8_t required_minor,
-                                 uint8_t required_patch) {
-  static const uint8_t addresses[] = {
-      THD89_1ST_ADDRESS,
-      THD89_2ND_ADDRESS,
-      THD89_3RD_ADDRESS,
-      THD89_4TH_ADDRESS,
-  };
-
-  for (size_t i = 0; i < sizeof(addresses); i++) {
-    char version[16] = {0};
-    int version_len =
-        se_get_version(addresses[i], version, sizeof(version) - 1U);
-    if (version_len <= 0 || version_len >= (int)sizeof(version)) {
-      return secfalse;
-    }
-    version[version_len] = '\0';
-    if (se_version_is_at_least(version, required_major, required_minor,
-                               required_patch) != sectrue) {
-      return secfalse;
-    }
-  }
-  return sectrue;
-}
-
 int se_get_build_id(uint8_t addr, char *build_id, uint16_t in_len) {
   return _se_get_ver_info(addr, 0x01, (uint8_t *)build_id, in_len);
 }
@@ -1487,34 +1408,58 @@ secbool se_has_cerrificate(void) {
 }
 
 secbool se_sign_message(uint8_t *msg, uint32_t msg_len, uint8_t *signature) {
-  uint8_t sign[37] = {0x00, 0xF5, 0x00, 0x03, 0x20};
   uint16_t signature_len = 64;
 
   SHA256_CTX ctx = {0};
   uint8_t result[32] = {0};
 
+  if (signature == NULL ||
+      (!se_session_init && _se_sync_session_key() != sectrue)) {
+    if (signature != NULL) {
+      memzero(signature, 64);
+    }
+    return secfalse;
+  }
+
   sha256_Init(&ctx);
   sha256_Update(&ctx, msg, msg_len);
   sha256_Final(&ctx, result);
 
-  memcpy(sign + 5, result, 32);
-  return thd89_transmit(sign, sizeof(sign), signature, &signature_len);
+  if (!se_transmit_mac(0xF5, 0x00, 0x03, result, sizeof(result), signature,
+                       &signature_len) ||
+      signature_len != 64) {
+    memzero(signature, 64);
+    return secfalse;
+  }
+  return sectrue;
 }
 
 secbool se_sign_message_with_write_key(uint8_t *msg, uint32_t msg_len,
                                        uint8_t *signature) {
-  uint8_t sign[37] = {0x00, 0xF5, 0x00, 0x04, 0x20};
   uint16_t signature_len = 64;
 
   SHA256_CTX ctx = {0};
   uint8_t result[32] = {0};
 
+  if (signature == NULL ||
+      (!se_session_init && _se_sync_session_key() != sectrue)) {
+    if (signature != NULL) {
+      memzero(signature, 64);
+    }
+    return secfalse;
+  }
+
   sha256_Init(&ctx);
   sha256_Update(&ctx, msg, msg_len);
   sha256_Final(&ctx, result);
 
-  memcpy(sign + 5, result, 32);
-  return thd89_transmit(sign, sizeof(sign), signature, &signature_len);
+  if (!se_transmit_mac(0xF5, 0x00, 0x04, result, sizeof(result), signature,
+                       &signature_len) ||
+      signature_len != 64) {
+    memzero(signature, 64);
+    return secfalse;
+  }
+  return sectrue;
 }
 
 secbool se_set_private_key_extern(uint8_t key[32]) {

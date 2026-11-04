@@ -179,6 +179,7 @@ SOURCE_TREZORHAL = [
     'embed/trezorhal/thd89.c',
     'embed/trezorhal/thd89_boot.c',
     'embed/trezorhal/se_thd89.c',
+    'embed/trezorhal/se_versions.c',
     'embed/trezorhal/se_thd89_v2.c',
     'embed/trezorhal/util.s',
     'embed/trezorhal/vectortable.s',

@@ -191,8 +191,12 @@ void device_para_init(void) {
             sizeof(dev_info.pre_firmware));
   }
 
+  device_load_serial();
+}
+
+void device_load_serial(void) {
+  serial_set = false;
   if (!flash_otp_is_locked(FLASH_OTP_DEVICE_SERIAL)) {
-    serial_set = false;
     return;
   }
 

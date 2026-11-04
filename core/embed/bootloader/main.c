@@ -772,6 +772,9 @@ int main(void) {
   if (se_version_supported == sectrue) {
     device_para_init();
     device_parameters_initialized = true;
+  } else {
+    // Upgrade mode still needs the provisioned serial before the SE update.
+    device_load_serial();
   }
 
 #if !PRODUCTION
