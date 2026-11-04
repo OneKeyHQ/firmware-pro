@@ -2,6 +2,7 @@
 from collections import namedtuple
 
 from trezor import wire
+from trezor.strings import format_amount
 
 from apps.solana.publickey import PublicKey
 
@@ -364,6 +365,7 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             signers=accounts[3:] if len(accounts) > 3 else [],
             amount=parsed_data.amount,
         )
+        await _confirm_approve(ctx, params, "Approve")
     elif instruction_type == InstructionType.REVOKE:
         params = RevokeParams(
             account=accounts[0],
@@ -470,6 +472,9 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             amount=parsed_data.amount,
             decimals=parsed_data.decimals,
         )
+        await _confirm_approve(
+            ctx, params, "Approve Checked", params.mint, params.decimals
+        )
     elif instruction_type == InstructionType.MINT_TO2:
         parsed_data = AMOUNT2_LAYOUT.parse(data)
         params = MintTo2Params(
@@ -501,3 +506,27 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
         raise wire.DataError(
             f"Unknown spl-token program instruction type {instruction_type}"
         )
+
+
+async def _confirm_approve(ctx, params, action, mint=None, decimals=None):
+    from trezor.ui.layouts import confirm_properties
+
+    amount = str(params.amount)
+    amount_label = "Amount (base units):"
+    if decimals is not None:
+        amount = format_amount(params.amount, decimals) + " tokens"
+        amount_label = "Amount:"
+
+    props = [
+        ("Action:", action),
+        ("Source:", str(params.source)),
+        ("Delegate:", str(params.delegate)),
+        ("Owner:", str(params.owner)),
+    ]
+    if mint is not None:
+        props.append(("Mint:", str(mint)))
+    props.append((amount_label, amount))
+    if params.signers:
+        props.append(("Signers:", ", ".join(str(signer) for signer in params.signers)))
+
+    await confirm_properties(ctx, "spl_approve", "Token approval", props)
