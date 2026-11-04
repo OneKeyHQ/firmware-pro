@@ -303,6 +303,8 @@ async def confirm_set_options_op(ctx: Context, op: StellarSetOptionsOp) -> None:
             title=title,
             description=description,
             data=data,
+            item_key="Weight:",
+            item_value=str(op.signer_weight),
         )
 
 
