@@ -7,7 +7,11 @@ from trezor.utils import HashWriter
 
 from .. import common, multisig, writers
 from ..common import BIP32_WALLET_DEPTH, input_is_external
-from .matchcheck import MultisigFingerprintChecker, WalletPathChecker
+from .matchcheck import (
+    MultisigFingerprintChecker,
+    ScriptTypeChecker,
+    WalletPathChecker,
+)
 
 if TYPE_CHECKING:
     from typing import Protocol
@@ -67,6 +71,9 @@ class TxInfoBase:
         # Common prefix of input paths, used to validate change-output.
         self.wallet_path = WalletPathChecker()
 
+        # Input script type, used to validate change-output.
+        self.script_type = ScriptTypeChecker()
+
         # h_tx_check is used to make sure that the inputs and outputs streamed in
         # different steps are the same every time, e.g. the ones streamed for approval
         # in Steps 1 and 2 and the ones streamed for signing legacy inputs in Step 4.
@@ -92,6 +99,7 @@ class TxInfoBase:
         if not input_is_external(txi):
             self.wallet_path.add_input(txi)
             self.multisig_fingerprint.add_input(txi)
+            self.script_type.add_input(txi)
 
     def add_output(self, txo: TxOutput, script_pubkey: bytes) -> None:
         self.sig_hasher.add_output(txo, script_pubkey)
@@ -100,14 +108,16 @@ class TxInfoBase:
     def check_input(self, txi: TxInput) -> None:
         self.wallet_path.check_input(txi)
         self.multisig_fingerprint.check_input(txi)
+        self.script_type.check_input(txi)
 
     def output_is_change(self, txo: TxOutput) -> bool:
         if txo.script_type not in common.CHANGE_OUTPUT_SCRIPT_TYPES:
             return False
-        if txo.multisig and (
-            not multisig.multisig_uses_single_path(txo.multisig)
-            or not self.multisig_fingerprint.output_matches(txo)
-        ):
+        if not self.script_type.output_matches(txo):
+            return False
+        if not self.multisig_fingerprint.output_matches(txo):
+            return False
+        if txo.multisig and not multisig.multisig_uses_single_path(txo.multisig):
             return False
         return (
             self.wallet_path.output_matches(txo)
