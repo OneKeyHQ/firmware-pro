@@ -116,13 +116,7 @@ async def generate_typed_data_hash(
     )
     await typed_data_envelope.collect_types()
     await show_eip712_warning(ctx, primary_type)
-    await confirm_domain(ctx, typed_data_envelope)
-    domain_separator = await typed_data_envelope.hash_struct(
-        primary_type="EIP712Domain",
-        member_path=[0],
-        show_data=False,
-        parent_objects=["EIP712Domain"],
-    )
+    domain_separator = await confirm_domain(ctx, typed_data_envelope)
 
     # Setting the primary_type to "EIP712Domain" is technically in spec
     # In this case, we ignore the "message" part and only use the "domain" part
@@ -213,6 +207,7 @@ class TypedDataEnvelope:
         member_path: list[int],
         show_data: bool,
         parent_objects: list[str],
+        domain_values: dict[str, bytes] | None = None,
     ) -> bytes:
         """Generate a hash representation of the whole struct."""
         w = get_hash_writer()
@@ -223,6 +218,7 @@ class TypedDataEnvelope:
             member_path=member_path,
             show_data=show_data,
             parent_objects=parent_objects,
+            domain_values=domain_values,
         )
         return w.get_digest()
 
@@ -280,6 +276,7 @@ class TypedDataEnvelope:
         member_path: list[int],
         show_data: bool,
         parent_objects: list[str],
+        domain_values: dict[str, bytes] | None = None,
     ) -> None:
         """
         Gradually fetch data from client and encode the whole struct.
@@ -384,6 +381,8 @@ class TypedDataEnvelope:
             else:
                 value = await get_value(self.ctx, field_type, member_value_path)
                 encode_field(w, field_type, value)
+                if domain_values is not None:
+                    domain_values[field_name] = value
                 if show_data:
                     await confirm_typed_value(
                         ctx=self.ctx,
@@ -580,17 +579,21 @@ async def get_name_and_version_for_domain(
     return domain_name, domain_version
 
 
-async def confirm_domain(ctx: Context, typed_data_envelope: TypedDataEnvelope) -> None:
+async def confirm_domain(
+    ctx: Context, typed_data_envelope: TypedDataEnvelope
+) -> bytes:
     eip712_domain = {}
-    domain_members = typed_data_envelope.types["EIP712Domain"].members
-    member_value_path = [0, 0]
-    for member_index, member in enumerate(domain_members):
-        member_value_path[-1] = member_index
-        value = await get_value(ctx, member.type, member_value_path)
-        eip712_domain[member.name] = value
+    domain_separator = await typed_data_envelope.hash_struct(
+        primary_type="EIP712Domain",
+        member_path=[0],
+        show_data=False,
+        parent_objects=["EIP712Domain"],
+        domain_values=eip712_domain,
+    )
     from .layout import confirm_domain
 
     await confirm_domain(ctx, eip712_domain)
+    return domain_separator
 
 
 async def show_eip712_warning(ctx: Context, primary_type: str) -> None:
