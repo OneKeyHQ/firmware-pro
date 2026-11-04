@@ -261,6 +261,11 @@ def _check_change(
     # that spends exactly 0 coins to a random address.
     # See https://github.com/monero-project/monero/pull/1415
     if change_index is None and state.output_change.amount == 0 and len(outputs) == 2:
+        for out in outputs:
+            if out.amount > 0 and addr_eq(out.addr, change_addr):
+                my_addr = _get_primary_change_address(state)
+                if not addr_eq(my_addr, change_addr):
+                    raise signing.ChangeAddressError("Change address differs from ours")
         state.mem_trace("Sweep tsx" if __debug__ else None)
         return
 
