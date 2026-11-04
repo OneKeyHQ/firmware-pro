@@ -6,6 +6,7 @@ from trezor.enums import ButtonRequestType
 from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
 from trezor.lvglui.scrs import lv
 from trezor.messages import AuthorizeCoinJoin, Success
+from trezor.strings import format_amount
 from trezor.ui.layouts import confirm_action, confirm_coinjoin, confirm_metadata
 
 from apps.common import authorization, safety_checks
@@ -88,6 +89,15 @@ async def authorize_coinjoin(
             max_fee_per_vbyte,
             ButtonRequestType.FeeOverThreshold,
         )
+
+    await confirm_metadata(
+        ctx,
+        "coinjoin_coordinator_fee",
+        "Maximum coordinator fee",
+        "",
+        format_amount(msg.max_coordinator_fee_rate, FEE_RATE_DECIMALS) + "%",
+        description="Maximum coordinator fee:",
+    )
 
     await confirm_coinjoin(ctx, coin.coin_name, msg.max_rounds, max_fee_per_vbyte)
 
