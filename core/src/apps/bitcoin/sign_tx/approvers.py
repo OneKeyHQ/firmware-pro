@@ -200,10 +200,15 @@ class BasicApprover(Approver):
 
         if self.orig_total_in:
             # Skip output confirmation for replacement transactions,
-            # but don't allow adding new OP_RETURN outputs.
+            # but only allow new external outputs in PayJoin. New OP_RETURN
+            # outputs are never allowed.
             if txo.script_type == OutputScriptType.PAYTOOPRETURN and not orig_txo:
                 raise wire.ProcessError(
                     "Adding new OP_RETURN outputs in replacement transactions is not supported."
+                )
+            if not orig_txo and not self.is_payjoin():
+                raise wire.ProcessError(
+                    "Adding new outputs in replacement transactions is not supported."
                 )
         elif txo.payment_req_index is None or self.show_payment_req_details:
             # Ask user to confirm output, unless it is part of a payment
