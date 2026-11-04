@@ -406,17 +406,32 @@ def require_confirm_unknown_token(
     )
 
 
-def require_confirm_data(ctx: Context, data: bytes, data_total: int) -> Awaitable[None]:
+def require_confirm_data(
+    ctx: Context, data: bytes, data_total: int, offset: int | None = None
+) -> Awaitable[None]:
     from trezor.ui.layouts import confirm_data
 
     return confirm_data(
         ctx,
         "confirm_data",
         title=_(i18n_keys.TITLE__VIEW_DATA),
-        description=_(i18n_keys.SUBTITLE__STR_BYTES).format(data_total),
+        description=(
+            f"Bytes {offset + 1}-{offset + len(data)} of {data_total}"
+            if offset is not None
+            else _(i18n_keys.SUBTITLE__STR_BYTES).format(data_total)
+        ),
         data=data,
         br_code=ButtonRequestType.SignTx,
     )
+
+
+async def require_confirm_data_chunks(
+    ctx: Context, data: bytes | bytearray, total: int, offset: int = 0
+) -> None:
+    for start in range(0, len(data), 1024):
+        await require_confirm_data(
+            ctx, bytes(data[start : start + 1024]), total, offset + start
+        )
 
 
 async def confirm_typed_data_final(ctx: Context) -> None:

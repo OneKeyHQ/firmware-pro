@@ -18,7 +18,11 @@ from .helpers import (
     get_display_network_name,
 )
 from .keychain import with_keychain_from_chain_id
-from .layout import require_confirm_eip1559_fee, require_show_overview
+from .layout import (
+    require_confirm_data_chunks,
+    require_confirm_eip1559_fee,
+    require_show_overview,
+)
 from .sign_tx import (
     check_common_fields,
     handle_erc20,
@@ -85,6 +89,8 @@ async def sign_tx_eip1559(
             is_nft_transfer = True
             from_addr, recipient, token_id, value = res
     has_raw_data = token is None and token_id is None and msg.data_length > 0
+    if has_raw_data:
+        await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
     show_details = await require_show_overview(
         ctx,
         recipient,
@@ -153,6 +159,9 @@ async def sign_tx_eip1559(
 
     while data_left > 0:
         resp = await send_request_chunk(ctx, data_left)
+        await require_confirm_data_chunks(
+            ctx, resp.data_chunk, data_total, data_total - data_left
+        )
         data_left -= len(resp.data_chunk)
         sha.extend(resp.data_chunk)
 

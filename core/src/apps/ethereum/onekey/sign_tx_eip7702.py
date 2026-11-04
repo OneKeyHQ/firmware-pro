@@ -23,6 +23,7 @@ from ..helpers import (
     get_display_network_name,
 )
 from ..layout import (
+    require_confirm_data_chunks,
     require_confirm_eip7702,
     require_show_overview_eip7702,
     show_invalid_delegate,
@@ -102,6 +103,7 @@ async def sign_tx_eip7702(
     await paths.validate_path(ctx, keychain, msg.address_n, force_strict=False)
 
     data_total = msg.data_length
+    is_turbomode = device.is_turbomode_enabled()
     if msg.chain_id:
         network = networks.by_chain_id(msg.chain_id)
     else:
@@ -136,6 +138,8 @@ async def sign_tx_eip7702(
                 raise wire.DataError("Invalid calldata provided")
         elif msg.data_initial_chunk:
             raise wire.DataError("Calldata is expected to be empty")
+    if msg.data_length > 0 and not is_turbomode:
+        await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
     show_details = await require_show_overview_eip7702(
         ctx,
         from_str,
@@ -204,6 +208,10 @@ async def sign_tx_eip7702(
 
     while data_left > 0:
         resp = await send_request_chunk(ctx, data_left)
+        if not is_turbomode:
+            await require_confirm_data_chunks(
+                ctx, resp.data_chunk, data_total, data_total - data_left
+            )
         data_left -= len(resp.data_chunk)
         sha.extend(resp.data_chunk)
 
@@ -213,7 +221,7 @@ async def sign_tx_eip7702(
     digest = sha.get_digest()
     result = sign_digest(msg, keychain, digest, authorization_signatures)
 
-    if not device.is_turbomode_enabled():
+    if not is_turbomode:
         await confirm_final(ctx, get_display_network_name(network))
 
     return result
@@ -316,8 +324,8 @@ def check_common_fields(msg: EthereumSignTxEIP7702) -> None:
         # prevent exceeding the limit we use a stricter limit on data length.
         if msg.data_length > 16_000_000:
             raise wire.DataError("Data length exceeds limit")
-        if len(msg.data_initial_chunk) > msg.data_length:
-            raise wire.DataError("Invalid size of initial chunk")
+    if len(msg.data_initial_chunk) > msg.data_length:
+        raise wire.DataError("Invalid size of initial chunk")
 
     if len(msg.to) not in (40, 42):
         raise wire.DataError("Invalid recipient address")

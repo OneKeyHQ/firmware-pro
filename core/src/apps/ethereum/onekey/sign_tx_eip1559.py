@@ -22,6 +22,7 @@ from ..helpers import (
     get_display_network_name,
 )
 from ..layout import (
+    require_confirm_data_chunks,
     require_confirm_eip1559_erc20_approve,
     require_confirm_eip1559_fee,
     require_show_approve_overview,
@@ -91,6 +92,7 @@ async def sign_tx_eip1559(
         token, address_bytes, recipient, value = await handle_erc20(ctx, msg)
 
     data_total = msg.data_length
+    is_turbomode = device.is_turbomode_enabled()
     if msg.chain_id:
         network = networks.by_chain_id(msg.chain_id)
     else:
@@ -115,7 +117,17 @@ async def sign_tx_eip1559(
         else:
             _is_safe_tx = is_safe_tx(msg)
 
-    if device.is_turbomode_enabled():
+    raw_data = (
+        not is_turbomode
+        and token is None
+        and token_id is None
+        and not approve_info
+        and data_total > 0
+    )
+    if raw_data:
+        await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
+
+    if is_turbomode:
         from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
 
         if is_nft_transfer:
@@ -266,12 +278,22 @@ async def sign_tx_eip1559(
         sha.extend(data)
 
     remaining_data = get_remaining_data()
+    reset_data_left()
     if remaining_data is not None:
+        if len(remaining_data) != data_left:
+            raise wire.DataError("Invalid remaining data")
+        if not is_turbomode:
+            await require_confirm_data_chunks(
+                ctx, remaining_data, data_total, data_total - data_left
+            )
         sha.extend(remaining_data)
-        reset_data_left()
     else:
         while data_left > 0:
             resp = await send_request_chunk(ctx, data_left)
+            if not is_turbomode:
+                await require_confirm_data_chunks(
+                    ctx, resp.data_chunk, data_total, data_total - data_left
+                )
             data_left -= len(resp.data_chunk)
             sha.extend(resp.data_chunk)
 
@@ -280,7 +302,7 @@ async def sign_tx_eip1559(
     digest = sha.get_digest()
     result = sign_digest(msg, keychain, digest)
 
-    if not device.is_turbomode_enabled():
+    if not is_turbomode:
         await confirm_final(ctx, get_display_network_name(network))
 
     return result
