@@ -149,7 +149,7 @@ async def _confirm_offer(
         buying = ("Buying:", format_amount(op.amount, op.buying_asset))
         selling = ("Selling:", format_asset(op.selling_asset))
         price = (
-            f"Price per {format_asset(op.selling_asset)}:",
+            f"Price per {format_asset(op.buying_asset)}:",
             str(op.price_n / op.price_d),
         )
         await confirm_properties(
@@ -162,7 +162,7 @@ async def _confirm_offer(
         selling = ("Selling:", format_amount(op.amount, op.selling_asset))
         buying = ("Buying:", format_asset(op.buying_asset))
         price = (
-            f"Price per {format_asset(op.buying_asset)}:",
+            f"Price per {format_asset(op.selling_asset)}:",
             str(op.price_n / op.price_d),
         )
         await confirm_properties(
