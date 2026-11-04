@@ -135,6 +135,7 @@ class SignatureVerifier:
                 signature = decode_der_signature(der_signature)
                 while not secp256k1.verify(self.public_keys[i], signature, digest):
                     i += 1
+                i += 1
         except Exception:
             raise wire.DataError("Invalid signature")
 
