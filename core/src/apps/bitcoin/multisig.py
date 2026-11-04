@@ -48,6 +48,17 @@ def validate_multisig(multisig: MultisigRedeemScriptType) -> None:
             raise wire.DataError("Cannot perform hardened derivation from XPUB")
 
 
+def multisig_uses_single_path(multisig: MultisigRedeemScriptType) -> bool:
+    if multisig.nodes:
+        return True
+
+    if not multisig.pubkeys:
+        return False
+
+    path = multisig.pubkeys[0].address_n
+    return all(hd.address_n == path for hd in multisig.pubkeys)
+
+
 def multisig_pubkey_index(multisig: MultisigRedeemScriptType, pubkey: bytes) -> int:
     validate_multisig(multisig)
     if multisig.nodes:

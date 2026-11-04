@@ -5,7 +5,7 @@ from trezor import wire
 from trezor.crypto.hashlib import sha256
 from trezor.utils import HashWriter
 
-from .. import common, writers
+from .. import common, multisig, writers
 from ..common import BIP32_WALLET_DEPTH, input_is_external
 from .matchcheck import MultisigFingerprintChecker, WalletPathChecker
 
@@ -104,7 +104,10 @@ class TxInfoBase:
     def output_is_change(self, txo: TxOutput) -> bool:
         if txo.script_type not in common.CHANGE_OUTPUT_SCRIPT_TYPES:
             return False
-        if txo.multisig and not self.multisig_fingerprint.output_matches(txo):
+        if txo.multisig and (
+            not multisig.multisig_uses_single_path(txo.multisig)
+            or not self.multisig_fingerprint.output_matches(txo)
+        ):
             return False
         return (
             self.wallet_path.output_matches(txo)
