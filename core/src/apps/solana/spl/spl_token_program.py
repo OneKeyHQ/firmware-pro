@@ -336,7 +336,31 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
         params = InitializeMultisigParams(
             multisig=accounts[0],
             m=parsed_data.m,
-            signers=accounts[1:],
+            signers=accounts[2:],
+        )
+        from trezor.ui.layouts import confirm_properties
+
+        # SPL counts each occurrence of a public key toward the threshold.
+        signer_weights = {}
+        for signer in params.signers:
+            key = signer.get()
+            signer_weights[key] = signer_weights.get(key, 0) + 1
+
+        threshold = f"{params.m} of {len(params.signers)}"
+        props: list[tuple[str, str]] = [
+            ("Multisig account:", str(params.multisig)),
+        ]
+        if len(signer_weights) == len(params.signers):
+            props.append(("Required signatures:", threshold))
+            props.extend(("Signer:", str(signer)) for signer in params.signers)
+        else:
+            props.append(("Required signer weight:", threshold))
+            for signer in params.signers:
+                weight = signer_weights.pop(signer.get(), 0)
+                if weight:
+                    props.append((f"Signer (weight {weight}):", str(signer)))
+        await confirm_properties(
+            ctx, "spl_initialize_multisig", "Initialize multisig", props
         )
     elif instruction_type == InstructionType.TRANSFER:
         parsed_data = AMOUNT_LAYOUT.parse(data)
