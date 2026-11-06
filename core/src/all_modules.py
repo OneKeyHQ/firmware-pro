@@ -821,6 +821,8 @@ apps.solana
 import apps.solana
 apps.solana.constents
 import apps.solana.constents
+apps.solana.fees
+import apps.solana.fees
 apps.solana.get_address
 import apps.solana.get_address
 apps.solana.message
