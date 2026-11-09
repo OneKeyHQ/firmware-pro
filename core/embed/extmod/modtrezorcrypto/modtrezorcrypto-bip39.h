@@ -21,6 +21,7 @@
 #include "py/runtime.h"
 
 #include "bip39.h"
+#include "memzero.h"
 #include "sha2.h"
 
 /// package: trezorcrypto.bip39
@@ -107,8 +108,17 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_bip39_from_data_obj,
 STATIC mp_obj_t mod_trezorcrypto_bip39_check(mp_obj_t mnemonic) {
   mp_buffer_info_t text = {0};
   mp_get_buffer_raise(mnemonic, &text, MP_BUFFER_READ);
-  return (text.len > 0 && mnemonic_check(text.buf)) ? mp_const_true
-                                                    : mp_const_false;
+  // 24 words of at most 8 characters, separated by 23 spaces.
+  char normalized[216];
+  if (text.len == 0 || text.len >= sizeof(normalized) ||
+      memchr(text.buf, '\0', text.len) != NULL) {
+    return mp_const_false;
+  }
+  memcpy(normalized, text.buf, text.len);
+  normalized[text.len] = '\0';
+  bool is_valid = mnemonic_check(normalized);
+  memzero(normalized, sizeof(normalized));
+  return is_valid ? mp_const_true : mp_const_false;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_bip39_check_obj,
                                  mod_trezorcrypto_bip39_check);
@@ -120,7 +130,17 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_bip39_check_obj,
 STATIC mp_obj_t mod_trezorcrypto_bip39_find(mp_obj_t mnemonic) {
   mp_buffer_info_t text = {0};
   mp_get_buffer_raise(mnemonic, &text, MP_BUFFER_READ);
-  return mp_obj_new_int(mnemonic_find_word(text.buf));
+  // English BIP-39 words contain at most 8 characters.
+  char normalized[9];
+  if (text.len == 0 || text.len >= sizeof(normalized) ||
+      memchr(text.buf, '\0', text.len) != NULL) {
+    return mp_obj_new_int(-1);
+  }
+  memcpy(normalized, text.buf, text.len);
+  normalized[text.len] = '\0';
+  int index = mnemonic_find_word(normalized);
+  memzero(normalized, sizeof(normalized));
+  return mp_obj_new_int(index);
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_bip39_find_obj,
                                  mod_trezorcrypto_bip39_find);
