@@ -1,5 +1,6 @@
 from trezor import wire
 from trezor.crypto import bip32
+from trezor.crypto.curve import bip340
 from trezor.crypto.hashlib import sha256
 from trezor.messages import HDNodeType, MultisigRedeemScriptType
 from trezor.utils import HashWriter
@@ -82,7 +83,12 @@ def multisig_get_pubkey(n: HDNodeType, p: paths.Bip32Path) -> bytes:
     )
     for i in p:
         node.derive(i, True)
-    return node.public_key()
+    pubkey = node.public_key()
+    if not p and (
+        pubkey[0] not in (0x02, 0x03) or not bip340.verify_publickey(pubkey[1:])
+    ):
+        raise wire.DataError("Invalid multisig public key")
+    return pubkey
 
 
 def multisig_get_pubkeys(multisig: MultisigRedeemScriptType) -> list[bytes]:
