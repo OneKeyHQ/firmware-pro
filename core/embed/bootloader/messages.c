@@ -49,7 +49,8 @@ secbool msg_parse_header(const uint8_t *buf, uint16_t *msg_id,
     return secfalse;
   }
   *msg_id = (buf[3] << 8) + buf[4];
-  *msg_size = (buf[5] << 24) + (buf[6] << 16) + (buf[7] << 8) + buf[8];
+  *msg_size = ((uint32_t)buf[5] << 24) | ((uint32_t)buf[6] << 16) |
+              ((uint32_t)buf[7] << 8) | (uint32_t)buf[8];
   return sectrue;
 }
 
@@ -216,21 +217,12 @@ typedef struct {
   uint8_t *buf;
 } usb_read_state;
 
-static void _usb_webusb_read_retry(uint8_t iface_num, uint8_t *buf) {
-  for (int retry = 0;; retry++) {
-    int r =
-        usb_webusb_read_blocking(iface_num, buf, USB_PACKET_SIZE, USB_TIMEOUT);
-    if (r != USB_PACKET_SIZE) {  // reading failed
-      if (r == 0 && retry < 10) {
-        // only timeout => let's try again
-      } else {
-        // error
-        error_shutdown("Error reading", "from USB.", "Try different",
-                       "USB cable.");
-      }
-    }
-    return;  // success
+static bool read_packet(uint8_t iface_num, uint8_t *buf, int timeout) {
+  if (host_channel == CHANNEL_USB) {
+    return usb_webusb_read_blocking(iface_num, buf, USB_PACKET_SIZE, timeout) ==
+           USB_PACKET_SIZE;
   }
+  return spi_read_blocking(buf, timeout) == USB_PACKET_SIZE;
 }
 
 /* we don't use secbool/sectrue/secfalse here as it is a nanopb api */
@@ -254,13 +246,9 @@ static bool _usb_read(pb_istream_t *stream, uint8_t *buf, size_t count) {
       memcpy(buf + read, state->buf + state->packet_pos,
              USB_PACKET_SIZE - state->packet_pos);
       read += USB_PACKET_SIZE - state->packet_pos;
-      if (host_channel == CHANNEL_USB) {
-        // read next packet (with retry)
-        _usb_webusb_read_retry(state->iface_num, state->buf);
-      } else {
-        if (spi_slave_poll(state->buf) == 0) {
-          spi_read_retry(state->buf);
-        }
+      // Allow the original ten retries in the normal receive path.
+      if (!read_packet(state->iface_num, state->buf, USB_TIMEOUT * 11)) {
+        return false;
       }
       // prepare next packet
       state->packet_index++;
@@ -300,8 +288,15 @@ static secbool _recv_msg(uint8_t iface_num, uint32_t msg_size, uint8_t *buf,
     msg_recv.FIELD.funcs.decode = &CALLBACK;         \
     msg_recv.FIELD.arg = (void *)ARGUMENT;           \
   }
-#define MSG_RECV(TYPE) \
-  _recv_msg(iface_num, msg_size, buf, TYPE##_fields, &msg_recv)
+#define MSG_RECV(TYPE)                                                   \
+  do {                                                                   \
+    if (_recv_msg(iface_num, msg_size, buf, TYPE##_fields, &msg_recv) != \
+        sectrue) {                                                       \
+      send_failure(iface_num, FailureType_Failure_DataError,             \
+                   "Invalid message");                                   \
+      return;                                                            \
+    }                                                                    \
+  } while (0)
 
 void send_success(uint8_t iface_num, const char *text) {
   MSG_SEND_INIT(Success);
@@ -641,14 +636,19 @@ void process_msg_unknown(uint8_t iface_num, uint32_t msg_size, uint8_t *buf) {
   if (msg_size > (USB_PACKET_SIZE - MSG_HEADER1_LEN)) {
     // calculate how many blocks need to be read to drain the message (rounded
     // up to not leave any behind)
-    remaining_chunks = (msg_size - (USB_PACKET_SIZE - MSG_HEADER1_LEN) +
-                        ((USB_PACKET_SIZE - MSG_HEADER2_LEN) - 1)) /
-                       (USB_PACKET_SIZE - MSG_HEADER2_LEN);
+    remaining_chunks = (msg_size - (USB_PACKET_SIZE - MSG_HEADER1_LEN) - 1) /
+                           (USB_PACKET_SIZE - MSG_HEADER2_LEN) +
+                       1;
   }
 
+  // Use one timeout for the whole drain, independent of the declared size.
+  uint32_t start = HAL_GetTick();
   for (int i = 0; i < remaining_chunks; i++) {
-    // read next packet (with retry)
-    _usb_webusb_read_retry(iface_num, buf);
+    uint32_t elapsed = HAL_GetTick() - start;
+    if (elapsed >= USB_TIMEOUT ||
+        !read_packet(iface_num, buf, USB_TIMEOUT - elapsed)) {
+      break;
+    }
   }
 
   MSG_SEND_INIT(Failure);
