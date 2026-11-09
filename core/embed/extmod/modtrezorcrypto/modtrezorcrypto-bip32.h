@@ -620,16 +620,15 @@ STATIC mp_obj_t mod_trezorcrypto_bip32_from_seed(mp_obj_t seed,
     mp_raise_ValueError("Invalid curve name");
   }
 
-  HDNode hdnode = {0};
-  int res = hdnode_from_seed(seedb.buf, seedb.len, curve, &hdnode);
+  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
+  o->base.type = &mod_trezorcrypto_HDNode_type;
+  int res = hdnode_from_seed(seedb.buf, seedb.len, curve, &o->hdnode);
 
   if (!res) {
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_ValueError("Failed to derive the root node");
   }
 
-  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  o->base.type = &mod_trezorcrypto_HDNode_type;
-  o->hdnode = hdnode;
   o->fingerprint = 0;
   return MP_OBJ_FROM_PTR(o);
 }
