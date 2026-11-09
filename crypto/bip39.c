@@ -333,8 +333,8 @@ uint32_t mnemonic_word_completion_mask(const char *prefix, int len,
   for (int i = 0; i < (is_slip39 ? SLIP39_WORD_COUNT : BIP39_WORD_COUNT); i++) {
     const char *word =
         is_slip39 ? SLIP39_WORDLIST[i] : BIP39_WORDLIST_ENGLISH[i];
-    if (strncmp(word, prefix, len) == 0 && word[len] >= 'a' &&
-        word[len] <= 'z') {
+    if (strncmp(word, prefix, len) == 0 && (size_t)len < strlen(word) &&
+        word[len] >= 'a' && word[len] <= 'z') {
       res |= 1 << (word[len] - 'a');
     }
   }
