@@ -1032,7 +1032,8 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
 ///     r: Point | None, a: Scalar, b: Scalar, B: Point
 /// ) -> Point:
 ///     """
-///     aG + bB, G is basepoint
+///     aG + bB, G is basepoint. Uses fixed-time multiplication when both
+///     scalars are reduced; raw legacy scalar inputs use variable-time.
 ///     """
 STATIC mp_obj_t mod_trezorcrypto_monero_add_keys2_into(size_t n_args,
                                                        const mp_obj_t *args) {
@@ -1041,8 +1042,14 @@ STATIC mp_obj_t mod_trezorcrypto_monero_add_keys2_into(size_t n_args,
   assert_scalar(args[1]);
   assert_scalar(args[2]);
   assert_ge25519(args[3]);
-  xmr_add_keys2_vartime(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
-                        MP_OBJ_SCALAR(args[2]), &MP_OBJ_C_GE25519(args[3]));
+  if (is_reduced256_modm(MP_OBJ_SCALAR(args[1])) &&
+      is_reduced256_modm(MP_OBJ_SCALAR(args[2]))) {
+    xmr_add_keys2(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
+                  MP_OBJ_SCALAR(args[2]), &MP_OBJ_C_GE25519(args[3]));
+  } else {
+    xmr_add_keys2_vartime(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
+                          MP_OBJ_SCALAR(args[2]), &MP_OBJ_C_GE25519(args[3]));
+  }
   return res;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
@@ -1053,7 +1060,8 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
 ///     r: Point | None, a: Scalar, A: Point, b: Scalar, B: Point
 /// ) -> Point:
 ///     """
-///     aA + bB
+///     aA + bB. Uses fixed-time multiplication when both scalars are reduced;
+///     raw legacy scalar inputs use variable-time.
 ///     """
 STATIC mp_obj_t mod_trezorcrypto_monero_add_keys3_into(size_t n_args,
                                                        const mp_obj_t *args) {
@@ -1063,9 +1071,16 @@ STATIC mp_obj_t mod_trezorcrypto_monero_add_keys3_into(size_t n_args,
   assert_ge25519(args[2]);
   assert_scalar(args[3]);
   assert_ge25519(args[4]);
-  xmr_add_keys3_vartime(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
-                        &MP_OBJ_C_GE25519(args[2]), MP_OBJ_SCALAR(args[3]),
-                        &MP_OBJ_C_GE25519(args[4]));
+  if (is_reduced256_modm(MP_OBJ_SCALAR(args[1])) &&
+      is_reduced256_modm(MP_OBJ_SCALAR(args[3]))) {
+    xmr_add_keys3(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
+                  &MP_OBJ_C_GE25519(args[2]), MP_OBJ_SCALAR(args[3]),
+                  &MP_OBJ_C_GE25519(args[4]));
+  } else {
+    xmr_add_keys3_vartime(&MP_OBJ_GE25519(res), MP_OBJ_SCALAR(args[1]),
+                          &MP_OBJ_C_GE25519(args[2]), MP_OBJ_SCALAR(args[3]),
+                          &MP_OBJ_C_GE25519(args[4]));
+  }
   return res;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(

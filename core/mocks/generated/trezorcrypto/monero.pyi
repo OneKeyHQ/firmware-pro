@@ -340,7 +340,8 @@ def add_keys2_into(
     r: Point | None, a: Scalar, b: Scalar, B: Point
 ) -> Point:
     """
-    aG + bB, G is basepoint
+    aG + bB, G is basepoint. Uses fixed-time multiplication when both
+    scalars are reduced; raw legacy scalar inputs use variable-time.
     """
 
 
@@ -349,7 +350,8 @@ def add_keys3_into(
     r: Point | None, a: Scalar, A: Point, b: Scalar, B: Point
 ) -> Point:
     """
-    aA + bB
+    aA + bB. Uses fixed-time multiplication when both scalars are reduced;
+    raw legacy scalar inputs use variable-time.
     """
 
 
