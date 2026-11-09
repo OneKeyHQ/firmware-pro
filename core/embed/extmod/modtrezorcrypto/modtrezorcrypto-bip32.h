@@ -117,6 +117,16 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   if (NULL == curve) {
     mp_raise_ValueError("curve_name is invalid");
   }
+  if (32 == private_key.len && NULL != curve->params) {
+    bignum256 scalar = {0};
+    bn_read_be(private_key.buf, &scalar);
+    const bool valid = !bn_is_zero(&scalar) &&
+                       bn_is_less(&scalar, &curve->params->order);
+    memzero(&scalar, sizeof(scalar));
+    if (!valid) {
+      mp_raise_ValueError("private_key is invalid");
+    }
+  }
 
   mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
   o->base.type = type;
