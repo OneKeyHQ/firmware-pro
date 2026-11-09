@@ -22,12 +22,14 @@ from apps.common import paths
 
 from .helpers import (
     address_from_bytes,
+    derive_signing_node,
     get_color_and_icon,
     get_display_network_name,
     get_type_name,
 )
 from .keychain import PATTERNS_ADDRESS, with_keychain_from_path
 from .layout import (
+    confirm_typed_data_signer,
     confirm_empty_typed_message,
     confirm_typed_data_final,
     confirm_typed_value,
@@ -85,17 +87,19 @@ async def sign_typed_data(
             address=resp.address,
             signature=resp.signature,
         )
+    node = keychain.derive(msg.address_n, force_strict=False)
+    address = address_from_bytes(node.ethereum_pubkeyhash())
+    await confirm_typed_data_signer(ctx, address)
     data_hash = await generate_typed_data_hash(
         ctx, msg.primary_type, msg.metamask_v4_compat
     )
-
-    node = keychain.derive(msg.address_n, force_strict=False)
+    node = derive_signing_node(keychain, msg.address_n, address)
     signature = secp256k1.sign(
         node.private_key(), data_hash, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
 
     return EthereumTypedDataSignature(
-        address=address_from_bytes(node.ethereum_pubkeyhash()),
+        address=address,
         signature=signature[1:] + signature[0:1],
     )
 

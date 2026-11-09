@@ -16,6 +16,7 @@ from trezor.ui.layouts import (
     confirm_address,
     confirm_blob,
     confirm_output,
+    confirm_properties,
     confirm_sign_typed_hash,
     confirm_text,
     should_show_approve_details,
@@ -41,6 +42,16 @@ if TYPE_CHECKING:
 
     from trezor.wire import Context
     from trezor.messages import EthereumGnosisSafeTxAck
+
+
+async def confirm_typed_data_signer(ctx: Context, address: str) -> None:
+    await confirm_properties(
+        ctx,
+        "confirm_typed_data_signer",
+        title=_(i18n_keys.TITLE__SIGN_STR_TYPED_DATA).format(ctx.name),
+        props=((_(i18n_keys.LIST_KEY__SOURCE_ADDRESS__COLON), address),),
+        br_code=ButtonRequestType.Other,
+    )
 
 
 def require_confirm_tx(

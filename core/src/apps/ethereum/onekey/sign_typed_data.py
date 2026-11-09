@@ -24,11 +24,13 @@ from apps.common import paths
 from .. import networks
 from ..helpers import (
     address_from_bytes,
+    derive_signing_node,
     get_color_and_icon,
     get_display_network_name,
     get_type_name_onekey,
 )
 from ..layout import (
+    confirm_typed_data_signer,
     confirm_empty_typed_message,
     confirm_typed_data_final,
     confirm_typed_value_onekey,
@@ -68,11 +70,12 @@ async def sign_typed_data(
 
         ack = await ctx.call(EthereumGnosisSafeTxRequest(), EthereumGnosisSafeTxAck)
         return await sign_safe_tx(ctx, ack, keychain, msg.address_n)
+    node = keychain.derive(msg.address_n, force_strict=False)
+    address = address_from_bytes(node.ethereum_pubkeyhash())
+    await confirm_typed_data_signer(ctx, address)
     data_hash = await generate_typed_data_hash(
         ctx, msg.primary_type, msg.metamask_v4_compat
     )
-
-    node = keychain.derive(msg.address_n, force_strict=False)
 
     if device.is_turbomode_enabled():
         from trezor.ui.layouts.lvgl import confirm_turbo
@@ -83,12 +86,13 @@ async def sign_typed_data(
             network.name if network else _(i18n_keys.MSG__UNKNOWN_NETWORK),
         )
 
+    node = derive_signing_node(keychain, msg.address_n, address)
     signature = secp256k1.sign(
         node.private_key(), data_hash, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
 
     return EthereumTypedDataSignature(
-        address=address_from_bytes(node.ethereum_pubkeyhash()),
+        address=address,
         signature=signature[1:] + signature[0:1],
     )
 

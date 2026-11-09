@@ -11,8 +11,17 @@ from apps.common import paths
 from apps.common.signverify import decode_message
 
 from .. import networks
-from ..helpers import address_from_bytes, get_color_and_icon, get_display_network_name
-from ..layout import confirm_typed_hash, confirm_typed_hash_final
+from ..helpers import (
+    address_from_bytes,
+    derive_signing_node,
+    get_color_and_icon,
+    get_display_network_name,
+)
+from ..layout import (
+    confirm_typed_data_signer,
+    confirm_typed_hash,
+    confirm_typed_hash_final,
+)
 from .keychain import PATTERNS_ADDRESS, with_keychain_from_path
 from .sign_typed_data import keccak256
 
@@ -38,6 +47,9 @@ async def sign_typed_data_hash(
         network.chain_id if network else None
     )
     ctx.name = get_display_network_name(network)
+    node = keychain.derive(msg.address_n, force_strict=False)
+    address = address_from_bytes(node.ethereum_pubkeyhash())
+    await confirm_typed_data_signer(ctx, address)
     domain_hash = msg.domain_separator_hash
     message_hash = msg.message_hash or b""
 
@@ -58,12 +70,12 @@ async def sign_typed_data_hash(
 
     data_hash = keccak256(b"\x19\x01" + domain_hash + message_hash)
 
-    node = keychain.derive(msg.address_n, force_strict=False)
+    node = derive_signing_node(keychain, msg.address_n, address)
     signature = secp256k1.sign(
         node.private_key(), data_hash, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
 
     return EthereumTypedDataSignature(
-        address=address_from_bytes(node.ethereum_pubkeyhash()),
+        address=address,
         signature=signature[1:] + signature[0:1],
     )

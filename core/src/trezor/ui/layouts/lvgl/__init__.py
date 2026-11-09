@@ -59,6 +59,8 @@ __all__ = (
     "confirm_sol_message",
     "confirm_data",
     "confirm_final",
+    "confirm_signing",
+    "show_transaction_signed",
     "confirm_password_input",
     "confirm_blind_sign_common",
     "show_onekey_app_guide",
@@ -1703,6 +1705,13 @@ async def confirm_neo_vote(
 async def confirm_final(
     ctx: wire.Context, chain_name: str, hold_level: int = 0
 ) -> None:
+    await confirm_signing(ctx, chain_name, hold_level)
+    await show_transaction_signed()
+
+
+async def confirm_signing(
+    ctx: wire.Context, chain_name: str, hold_level: int = 0
+) -> None:
     from trezor.ui.layouts.lvgl import confirm_action
 
     await confirm_action(
@@ -1718,6 +1727,9 @@ async def confirm_final(
         icon=ctx.icon_path,
         hold_level=hold_level,
     )
+
+
+async def show_transaction_signed() -> None:
     await show_popup(
         _(i18n_keys.TITLE__TRANSACTION_SIGNED),
         icon="A:/res/success.png",
