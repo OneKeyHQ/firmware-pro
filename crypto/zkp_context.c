@@ -30,7 +30,8 @@
 
 #include "vendor/secp256k1-zkp/include/secp256k1.h"
 
-static uint8_t context_buffer[SECP256K1_CONTEXT_SIZE];
+static uint8_t context_buffer[SECP256K1_CONTEXT_SIZE]
+    __attribute__((aligned(__BIGGEST_ALIGNMENT__)));
 static secp256k1_context *context;
 static volatile atomic_flag locked;
 
