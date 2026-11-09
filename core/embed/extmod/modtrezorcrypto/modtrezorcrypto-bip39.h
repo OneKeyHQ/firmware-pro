@@ -172,14 +172,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_bip39_get_word_obj,
 ///     """
 STATIC mp_obj_t mod_trezorcrypto_bip39_seed(size_t n_args,
                                             const mp_obj_t *args) {
-  mp_buffer_info_t mnemo = {0};
-  mp_buffer_info_t phrase = {0};
-  mp_get_buffer_raise(args[0], &mnemo, MP_BUFFER_READ);
-  mp_get_buffer_raise(args[1], &phrase, MP_BUFFER_READ);
+  const char *pmnemonic = mp_obj_str_get_str(args[0]);
+  const char *ppassphrase = mp_obj_str_get_str(args[1]);
   vstr_t seed = {0};
   vstr_init_len(&seed, SHA512_DIGEST_LENGTH);
-  const char *pmnemonic = mnemo.len > 0 ? mnemo.buf : "";
-  const char *ppassphrase = phrase.len > 0 ? phrase.buf : "";
   if (n_args > 2) {
     // generate with a progress callback
     ui_wait_callback = args[2];
