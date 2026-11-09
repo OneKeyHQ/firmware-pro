@@ -159,9 +159,10 @@ def _cbor_decode(r: BufferReader) -> Value:
         if fb_aux == _CBOR_VAR_FOLLOWS:
             res: Value = []
             while True:
-                item = _cbor_decode(r)
-                if item == _CBOR_PRIMITIVE + _CBOR_BREAK:
+                if r.peek() == _CBOR_PRIMITIVE + _CBOR_BREAK:
+                    r.get()
                     break
+                item = _cbor_decode(r)
                 res.append(item)
             return res
         else:
@@ -175,11 +176,12 @@ def _cbor_decode(r: BufferReader) -> Value:
         res = {}
         if fb_aux == _CBOR_VAR_FOLLOWS:
             while True:
+                if r.peek() == _CBOR_PRIMITIVE + _CBOR_BREAK:
+                    r.get()
+                    break
                 key = _cbor_decode(r)
                 if key in res:
                     raise ValueError
-                if key == _CBOR_PRIMITIVE + _CBOR_BREAK:
-                    break
                 value = _cbor_decode(r)
                 res[key] = value
         else:
@@ -206,7 +208,7 @@ def _cbor_decode(r: BufferReader) -> Value:
         elif fb_aux == _CBOR_NULL:
             return None
         elif fb_aux == _CBOR_BREAK:
-            return fb
+            raise ValueError
         else:
             raise NotImplementedError
     else:
