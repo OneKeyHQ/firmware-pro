@@ -139,6 +139,9 @@ impl Decoder {
 
             match msg.field(field_tag) {
                 Some(field) => {
+                    if field.get_type().primitive_type() != prim_type {
+                        return Err(error::invalid_value(field.name.into()));
+                    }
                     let field_value = self.decode_field(stream, field, depth)?;
                     let field_name = Qstr::from(field.name);
                     if field.is_repeated() {
