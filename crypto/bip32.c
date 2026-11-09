@@ -331,6 +331,10 @@ int hdnode_public_ckd_cp(const ecdsa_curve *curve, const curve_point *parent,
 int hdnode_public_ckd(HDNode *inout, uint32_t i) {
   curve_point parent = {0}, child = {0};
 
+  if (inout->curve->params == NULL ||
+      (inout->public_key[0] != 0x02 && inout->public_key[0] != 0x03)) {
+    return 0;
+  }
   if (!ecdsa_read_pubkey(inout->curve->params, inout->public_key, &parent)) {
     return 0;
   }
