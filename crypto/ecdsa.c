@@ -635,26 +635,31 @@ int scalar_multiply(const ecdsa_curve *curve, const bignum256 *k,
 int ecdh_multiply(const ecdsa_curve *curve, const uint8_t *priv_key,
                   const uint8_t *pub_key, uint8_t *session_key) {
   curve_point point = {0};
+  bignum256 k = {0};
+  int result = 0;
+
   if (!ecdsa_read_pubkey(curve, pub_key, &point)) {
-    return 1;
+    result = 1;
+    goto cleanup;
   }
 
-  bignum256 k = {0};
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
-    return 2;
+    result = 2;
+    goto cleanup;
   }
 
   point_multiply(curve, &k, &point, &point);
-  memzero(&k, sizeof(k));
 
   session_key[0] = 0x04;
   bn_write_be(&point.x, session_key + 1);
   bn_write_be(&point.y, session_key + 33);
-  memzero(&point, sizeof(point));
 
-  return 0;
+cleanup:
+  memzero(&k, sizeof(k));
+  memzero(&point, sizeof(point));
+  return result;
 }
 
 // msg is a data to be signed
@@ -680,6 +685,7 @@ int ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
                       const uint8_t *digest, uint8_t *sig, uint8_t *pby,
                       int (*is_canonical)(uint8_t by, uint8_t sig[64])) {
   int i = 0;
+  int result = -1;
   curve_point R = {0};
   bignum256 k = {0}, z = {0}, randk = {0};
   bignum256 *s = &R.y;
@@ -696,7 +702,8 @@ int ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
     // so this is most likely an indication of a bug. Furthermore, the signature
     // has no value, because in this case it can be easily forged for any public
     // key, see ecdsa_verify_digest().
-    return 1;
+    result = 1;
+    goto cleanup;
   }
 
   for (i = 0; i < 10000; i++) {
@@ -728,7 +735,8 @@ int ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
     bn_read_be(priv_key, s);
     if (bn_is_zero(s) || !bn_is_less(s, &curve->order)) {
       // Invalid private key.
-      return 2;
+      result = 2;
+      goto cleanup;
     }
 
     // randomize operations to counter side-channel attacks
@@ -763,22 +771,21 @@ int ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
       *pby = by;
     }
 
-    memzero(&k, sizeof(k));
-    memzero(&randk, sizeof(randk));
-#if USE_RFC6979
-    memzero(&rng, sizeof(rng));
-#endif
-    return 0;
+    result = 0;
+    goto cleanup;
   }
 
   // Too many retries without a valid signature
   // -> fail with an error
+cleanup:
+  memzero(&R, sizeof(R));
+  memzero(&z, sizeof(z));
   memzero(&k, sizeof(k));
   memzero(&randk, sizeof(randk));
 #if USE_RFC6979
   memzero(&rng, sizeof(rng));
 #endif
-  return -1;
+  return result;
 }
 
 // returns 0 on success
@@ -786,24 +793,28 @@ int ecdsa_get_public_key33(const ecdsa_curve *curve, const uint8_t *priv_key,
                            uint8_t *pub_key) {
   curve_point R = {0};
   bignum256 k = {0};
+  int result = 0;
 
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
     memzero(pub_key, 33);
-    return -1;
+    result = -1;
+    goto cleanup;
   }
 
   // compute k*G
   if (scalar_multiply(curve, &k, &R) != 0) {
-    memzero(&k, sizeof(k));
-    return 1;
+    result = 1;
+    goto cleanup;
   }
   pub_key[0] = 0x02 | (R.y.val[0] & 0x01);
   bn_write_be(&R.x, pub_key + 1);
+
+cleanup:
   memzero(&R, sizeof(R));
   memzero(&k, sizeof(k));
-  return 0;
+  return result;
 }
 
 // returns 0 on success
@@ -811,25 +822,29 @@ int ecdsa_get_public_key65(const ecdsa_curve *curve, const uint8_t *priv_key,
                            uint8_t *pub_key) {
   curve_point R = {0};
   bignum256 k = {0};
+  int result = 0;
 
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
     memzero(pub_key, 65);
-    return -1;
+    result = -1;
+    goto cleanup;
   }
 
   // compute k*G
   if (scalar_multiply(curve, &k, &R) != 0) {
-    memzero(&k, sizeof(k));
-    return 1;
+    result = 1;
+    goto cleanup;
   }
   pub_key[0] = 0x04;
   bn_write_be(&R.x, pub_key + 1);
   bn_write_be(&R.y, pub_key + 33);
+
+cleanup:
   memzero(&R, sizeof(R));
   memzero(&k, sizeof(k));
-  return 0;
+  return result;
 }
 
 int ecdsa_uncompress_pubkey(const ecdsa_curve *curve, const uint8_t *pub_key,
