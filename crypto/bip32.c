@@ -210,7 +210,9 @@ int hdnode_private_ckd_bip32(HDNode *inout, uint32_t i) {
   static CONFIDENTIAL bignum256 a, b;
 
 #if USE_CARDANO
-  if (inout->curve == &ed25519_cardano_info) {
+  if (inout->curve == &ed25519_cardano_info ||
+      inout->curve == &ed25519_cardano_ledger_info ||
+      inout->curve == &ed25519_cardano_trezor_info) {
     return 0;
   }
 #endif
@@ -280,7 +282,9 @@ int hdnode_private_ckd_bip32(HDNode *inout, uint32_t i) {
 
 int hdnode_private_ckd(HDNode *inout, uint32_t i) {
 #if USE_CARDANO
-  if (inout->curve == &ed25519_cardano_info) {
+  if (inout->curve == &ed25519_cardano_info ||
+      inout->curve == &ed25519_cardano_ledger_info ||
+      inout->curve == &ed25519_cardano_trezor_info) {
     return hdnode_private_ckd_cardano(inout, i);
   } else
 #endif
