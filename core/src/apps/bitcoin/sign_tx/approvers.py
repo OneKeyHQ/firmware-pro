@@ -504,8 +504,11 @@ class CoinJoinApprover(Approver):
         # For the next step we need to estimate an upper bound on the mining fee used by the
         # coordinator. The coordinator does not include the base weight of the transaction when
         # computing the mining fee, so we take this into account.
-        max_fee_per_weight_unit = mining_fee / (
-            self.weight.get_weight() - self.weight.get_base_weight()
+        # The authorization's mining-fee cap applies to the output-registration
+        # allowance too, so the coordinator cannot inflate it with external fees.
+        max_fee_per_weight_unit = min(
+            mining_fee / (self.weight.get_weight() - self.weight.get_base_weight()),
+            self.authorization.params.max_fee_per_kvbyte / 4000,
         )
 
         # Calculate the minimum registrable output amount in a CoinJoin plus the mining fee that it
