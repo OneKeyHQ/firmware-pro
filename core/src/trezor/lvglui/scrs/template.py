@@ -55,6 +55,7 @@ class Address(FullSizeWindow):
         addr_type=None,
         evm_chain_id: int | None = None,
         qr_first: bool = False,
+        xpub_paths=None,
     ):
         super().__init__(
             title,
@@ -68,6 +69,7 @@ class Address(FullSizeWindow):
         )
         self.path = path
         self.xpubs = xpubs
+        self.xpub_paths = xpub_paths
         self.multisig_index = multisig_index
         self.address = address
         self.address_qr = address_qr
@@ -140,6 +142,12 @@ class Address(FullSizeWindow):
                 xpub,
                 "A:/res/group-icon-more.png",
             )
+            if self.xpub_paths:
+                DisplayItem(
+                    self.xpub_group,
+                    _(i18n_keys.LIST_KEY__PATH__COLON),
+                    self.xpub_paths[i],
+                )
 
     def show_qr_code(self, has_tips: bool = False):
         self.current = self.SHOW_TYPE.QRCODE

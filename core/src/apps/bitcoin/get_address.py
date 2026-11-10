@@ -39,6 +39,10 @@ def _get_xpubs(
     return result
 
 
+def _format_relative_path(address_n: list[int]) -> str:
+    return "." + address_n_to_str(address_n)[1:]
+
+
 @with_keychain
 async def get_address(
     ctx: wire.Context, msg: GetAddress, keychain: Keychain, coin: CoinInfo
@@ -101,8 +105,14 @@ async def get_address(
         if msg.multisig:
             if msg.multisig.nodes:
                 pubnodes = msg.multisig.nodes
+                xpub_paths = [_format_relative_path(msg.multisig.address_n)] * len(
+                    pubnodes
+                )
             else:
                 pubnodes = [hd.node for hd in msg.multisig.pubkeys]
+                xpub_paths = [
+                    _format_relative_path(hd.address_n) for hd in msg.multisig.pubkeys
+                ]
             multisig_index = multisig_pubkey_index(msg.multisig, node.public_key())
 
             title = _(i18n_keys.TITLE__STR_MULTISIG_ADDRESS_STR_OF_STR).format(
@@ -115,6 +125,7 @@ async def get_address(
                 title=title,
                 multisig_index=multisig_index,
                 xpubs=_get_xpubs(coin, multisig_xpub_magic, pubnodes),
+                xpub_paths=xpub_paths,
                 address_n=path,
                 network=coin.coin_name,
             )
