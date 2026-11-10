@@ -196,14 +196,16 @@ void reset_flags_reset(void) {
 }
 
 void flash_option_bytes_init(void) {
-  FLASH_OBProgramInitTypeDef ob_config;
+  // The H7 HAL requires the caller to select a bank before reading WRP
+  // configuration. The boardloader and its protection policy use bank 1.
+  FLASH_OBProgramInitTypeDef ob_config = {.Banks = FLASH_BANK_1};
 
   HAL_FLASHEx_OBGetConfig(&ob_config);
 
   if (ob_config.RDPLevel != OB_RDP_LEVEL_2) {
     if ((ob_config.USERConfig & OB_BCM4_ENABLE) != OB_BCM4_DISABLE) {
-      ob_config.OptionType |= OPTIONBYTE_USER;
-      ob_config.USERType |= OB_USER_BCM4;
+      ob_config.OptionType = OPTIONBYTE_USER;
+      ob_config.USERType = OB_USER_BCM4;
       ob_config.USERConfig &= ~OB_BCM4_ENABLE;
 
       HAL_FLASH_Unlock();
@@ -223,10 +225,12 @@ void flash_option_bytes_init(void) {
   }
 
   if (ob_config.RDPLevel != WANT_RDP_LEVEL) {
-    ob_config.OptionType |=
+    ob_config.OptionType =
         OPTIONBYTE_WRP | OPTIONBYTE_RDP | OPTIONBYTE_USER | OPTIONBYTE_BOR;
     ob_config.RDPLevel = WANT_RDP_LEVEL;  //;
     ob_config.BORLevel = WANT_BOR_LEVEL;
+    ob_config.WRPState =
+        WANT_WRP_SECTORS ? OB_WRPSTATE_ENABLE : OB_WRPSTATE_DISABLE;
     ob_config.WRPSector = WANT_WRP_SECTORS;
     ob_config.USERType =
         OB_USER_IWDG1_SW | OB_USER_IWDG2_SW | OB_USER_NRST_STOP_D1 |
