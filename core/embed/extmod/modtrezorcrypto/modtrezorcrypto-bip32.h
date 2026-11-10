@@ -93,8 +93,7 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   mp_get_buffer_raise(vals[3].u_obj, &chain_code, MP_BUFFER_READ);
   mp_get_buffer_raise(vals[4].u_obj, &private_key, MP_BUFFER_READ);
   mp_get_buffer_raise(vals[5].u_obj, &public_key, MP_BUFFER_READ);
-  const char *curve_name =
-      mp_obj_str_get_data(vals[6].u_obj, &curve_name_len);
+  const char *curve_name = mp_obj_str_get_data(vals[6].u_obj, &curve_name_len);
 
   if (32 != chain_code.len) {
     mp_raise_ValueError("chain_code is invalid");
@@ -121,8 +120,8 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   if (32 == private_key.len && NULL != curve->params) {
     bignum256 scalar = {0};
     bn_read_be(private_key.buf, &scalar);
-    const bool valid = !bn_is_zero(&scalar) &&
-                       bn_is_less(&scalar, &curve->params->order);
+    const bool valid =
+        !bn_is_zero(&scalar) && bn_is_less(&scalar, &curve->params->order);
     memzero(&scalar, sizeof(scalar));
     if (!valid) {
       mp_raise_ValueError("private_key is invalid");
@@ -529,7 +528,10 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_ethereum_pubkeyhash(mp_obj_t self) {
 
   vstr_t pkh = {0};
   vstr_init_len(&pkh, 20);
-  hdnode_get_ethereum_pubkeyhash(&o->hdnode, (uint8_t *)pkh.buf);
+  if (!hdnode_get_ethereum_pubkeyhash(&o->hdnode, (uint8_t *)pkh.buf)) {
+    vstr_clear(&pkh);
+    mp_raise_ValueError("Failed to get Ethereum address");
+  }
   return mp_obj_new_str_from_vstr(&mp_type_bytes, &pkh);
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(

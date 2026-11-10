@@ -533,7 +533,23 @@ int hdnode_get_ethereum_pubkeyhash(const HDNode *node, uint8_t *pubkeyhash) {
   SHA3_CTX ctx = {0};
 
   /* get uncompressed public key */
-  ecdsa_uncompress_pubkey(node->curve->params, node->public_key, buf);
+  if (node->curve == NULL || node->curve->params == NULL) {
+    return 0;
+  }
+  if (node->public_key[0] == 0) {
+    if (ecdsa_get_public_key65(node->curve->params, node->private_key, buf) !=
+        0) {
+      return 0;
+    }
+  } else {
+    if (node->public_key[0] != 0x02 && node->public_key[0] != 0x03) {
+      return 0;
+    }
+    if (ecdsa_uncompress_pubkey(node->curve->params, node->public_key, buf) !=
+        1) {
+      return 0;
+    }
+  }
 
   /* compute sha3 of x and y coordinate without 04 prefix */
   sha3_256_Init(&ctx);
