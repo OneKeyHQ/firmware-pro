@@ -42,12 +42,14 @@ async def sd_protect(ctx: wire.Context, msg: SdProtect) -> Success:
     if not storage.device.is_initialized():
         raise wire.NotInitialized("Device is not initialized")
 
-    if msg.operation == SdProtectOperationType.ENABLE:
-        return await sd_protect_enable(ctx, msg)
+    # The secure-element config backend cannot bind PINs to external salts.
+    if msg.operation in (
+        SdProtectOperationType.ENABLE,
+        SdProtectOperationType.REFRESH,
+    ):
+        raise wire.ProcessError("SD card protection is not supported")
     elif msg.operation == SdProtectOperationType.DISABLE:
         return await sd_protect_disable(ctx, msg)
-    elif msg.operation == SdProtectOperationType.REFRESH:
-        return await sd_protect_refresh(ctx, msg)
     else:
         raise wire.ProcessError("Unknown operation")
 
