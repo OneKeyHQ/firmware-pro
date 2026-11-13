@@ -3,9 +3,10 @@ from typing import TYPE_CHECKING
 from trezor.crypto import der
 from trezor.crypto.curve import secp256k1
 from trezor.crypto.hashlib import sha512
+from trezor.enums import ButtonRequestType
 from trezor.lvglui.scrs import lv
 from trezor.messages import RippleSignedTx, RippleSignTx
-from trezor.ui.layouts import confirm_final
+from trezor.ui.layouts import confirm_action, confirm_final
 from trezor.wire import ProcessError
 
 from apps.common import paths
@@ -35,6 +36,18 @@ async def sign_tx(
 
     check_fee(msg.fee)
     ctx.primary_color, ctx.icon_path = lv.color_hex(PRIMARY_COLOR), ICON
+    if msg.payment.destination_tag is None:
+        await confirm_action(
+            ctx,
+            "ripple_destination_tag",
+            title="Destination tag missing",
+            description=(
+                "Some recipients require a destination tag. Without it, your payment "
+                "may not be credited. Continue without a tag?"
+            ),
+            primary_color=ctx.primary_color,
+            br_code=ButtonRequestType.SignTx,
+        )
     if await layout.require_should_show_more(
         ctx, msg.payment.destination, msg.payment.amount
     ):
