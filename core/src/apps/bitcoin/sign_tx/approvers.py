@@ -10,7 +10,11 @@ from trezor.utils import HashWriter
 from apps.common import safety_checks
 
 from .. import writers
-from ..authorization import FEE_RATE_DECIMALS
+from ..authorization import (
+    FEE_RATE_DECIMALS,
+    MAX_OUTPUT_WEIGHT,
+    MIN_REGISTRABLE_OUTPUT_AMOUNT,
+)
 from ..common import input_is_external_unverified
 from ..keychain import validate_path_against_script_type
 from . import helpers, tx_weight
@@ -340,13 +344,6 @@ class BasicApprover(Approver):
 
 
 class CoinJoinApprover(Approver):
-    # Minimum registrable output amount accepted by the CoinJoin coordinator.
-    # The CoinJoin request may specify an even lower amount.
-    MIN_REGISTRABLE_OUTPUT_AMOUNT = const(5000)
-
-    # Largest possible weight of an output supported by Trezor (P2TR or P2WSH).
-    MAX_OUTPUT_WEIGHT = const(4 * (8 + 1 + 1 + 1 + 32))
-
     # Masks for the signable and no_fee bits in coinjoin_flags.
     COINJOIN_FLAGS_SIGNABLE = const(0x01)
     COINJOIN_FLAGS_NO_FEE = const(0x02)
@@ -515,8 +512,8 @@ class CoinJoinApprover(Approver):
         # would cost to register. Amounts below this value are left to the coordinator or miners
         # and effectively constitute an extra fee for the user.
         min_allowed_output_amount_plus_fee = (
-            min(self.request.min_registrable_amount, self.MIN_REGISTRABLE_OUTPUT_AMOUNT)
-            + max_fee_per_weight_unit * self.MAX_OUTPUT_WEIGHT
+            min(self.request.min_registrable_amount, MIN_REGISTRABLE_OUTPUT_AMOUNT)
+            + max_fee_per_weight_unit * MAX_OUTPUT_WEIGHT
         )
 
         if our_fees > (

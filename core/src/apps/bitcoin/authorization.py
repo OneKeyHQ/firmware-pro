@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 
 FEE_RATE_DECIMALS = const(6)
 
+# CoinJoin output-registration allowance bounds.
+MIN_REGISTRABLE_OUTPUT_AMOUNT = const(5000)
+MAX_OUTPUT_WEIGHT = const(4 * (8 + 1 + 1 + 1 + 32))
+
 
 class CoinJoinAuthorization:
     def __init__(self, params: AuthorizeCoinJoin) -> None:

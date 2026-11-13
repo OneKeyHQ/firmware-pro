@@ -13,7 +13,11 @@ from apps.common import authorization, safety_checks
 from apps.common.keychain import FORBIDDEN_KEY_PATH
 from apps.common.paths import SLIP25_PURPOSE, validate_path
 
-from .authorization import FEE_RATE_DECIMALS
+from .authorization import (
+    FEE_RATE_DECIMALS,
+    MAX_OUTPUT_WEIGHT,
+    MIN_REGISTRABLE_OUTPUT_AMOUNT,
+)
 from .common import BIP32_WALLET_DEPTH, format_fee_rate
 from .keychain import validate_path_against_script_type, with_keychain
 
@@ -97,6 +101,21 @@ async def authorize_coinjoin(
         "",
         format_amount(msg.max_coordinator_fee_rate, FEE_RATE_DECIMALS) + "%",
         description="Maximum coordinator fee:",
+    )
+
+    max_extra_fee = (
+        msg.max_fee_per_kvbyte * MAX_OUTPUT_WEIGHT + 3999
+    ) // 4000 + MIN_REGISTRABLE_OUTPUT_AMOUNT
+    await confirm_metadata(
+        ctx,
+        "coinjoin_extra_fees",
+        "Extra CoinJoin fees",
+        (
+            "In addition to the displayed fees, up to this amount may be paid each "
+            "round for a small unregistered remainder and one output's mining fee."
+        ),
+        format_amount(max_extra_fee, coin.decimals) + " " + coin.coin_shortcut,
+        description="Maximum extra fee:",
     )
 
     await confirm_coinjoin(ctx, coin.coin_name, msg.max_rounds, max_fee_per_vbyte)
