@@ -654,6 +654,92 @@ static secbool refresh_supported_se(uint8_t* se_mode) {
                                   SE_MINIMUM_VERSION_PATCH);
 }
 
+static secbool firmware_verification_valid(const secbool result,
+                                           const secbool vhdr_valid,
+                                           const secbool hdr_valid,
+                                           const secbool code_valid) {
+  return (result == sectrue && vhdr_valid == sectrue &&
+          hdr_valid == sectrue && code_valid == sectrue)
+             ? sectrue
+             : secfalse;
+}
+
+static secbool firmware_headers_match(const vendor_header* const expected_vhdr,
+                                      const image_header* const expected_hdr,
+                                      const vendor_header* const actual_vhdr,
+                                      const image_header* const actual_hdr) {
+  if (expected_vhdr->magic != actual_vhdr->magic ||
+      expected_vhdr->hdrlen != actual_vhdr->hdrlen ||
+      expected_vhdr->expiry != actual_vhdr->expiry ||
+      expected_vhdr->version != actual_vhdr->version ||
+      expected_vhdr->vsig_m != actual_vhdr->vsig_m ||
+      expected_vhdr->vsig_n != actual_vhdr->vsig_n ||
+      expected_vhdr->vtrust != actual_vhdr->vtrust ||
+      expected_vhdr->vstr_len != actual_vhdr->vstr_len ||
+      expected_vhdr->sigmask != actual_vhdr->sigmask ||
+      expected_vhdr->vstr != actual_vhdr->vstr ||
+      expected_vhdr->vimg != actual_vhdr->vimg ||
+      memcmp(expected_vhdr->vpub, actual_vhdr->vpub,
+             sizeof(expected_vhdr->vpub)) != 0 ||
+      memcmp(expected_vhdr->sig, actual_vhdr->sig,
+             sizeof(expected_vhdr->sig)) != 0) {
+    return secfalse;
+  }
+
+  return (expected_hdr->magic == actual_hdr->magic &&
+          expected_hdr->hdrlen == actual_hdr->hdrlen &&
+          expected_hdr->expiry == actual_hdr->expiry &&
+          expected_hdr->codelen == actual_hdr->codelen &&
+          expected_hdr->version == actual_hdr->version &&
+          expected_hdr->fix_version == actual_hdr->fix_version &&
+          expected_hdr->onekey_version == actual_hdr->onekey_version &&
+          expected_hdr->hash_block == actual_hdr->hash_block &&
+          expected_hdr->purpose == actual_hdr->purpose &&
+          expected_hdr->se_minimum_version == actual_hdr->se_minimum_version &&
+          expected_hdr->sigmask == actual_hdr->sigmask &&
+          memcmp(expected_hdr->hashes, actual_hdr->hashes,
+                 sizeof(expected_hdr->hashes)) == 0 &&
+          memcmp(expected_hdr->build_id, actual_hdr->build_id,
+                 sizeof(expected_hdr->build_id)) == 0 &&
+          memcmp(expected_hdr->sig, actual_hdr->sig,
+                 sizeof(expected_hdr->sig)) == 0 &&
+          memcmp(expected_hdr->fingerprint, actual_hdr->fingerprint,
+                 sizeof(expected_hdr->fingerprint)) == 0)
+             ? sectrue
+             : secfalse;
+}
+
+static secbool __attribute__((noinline, noclone)) verify_firmware_before_boot(
+    const vendor_header* const expected_vhdr,
+    const image_header* const expected_hdr, image_header* const actual_hdr) {
+  vendor_header rechecked_vhdr = {0};
+  image_header rechecked_hdr = {0};
+  secbool rechecked_vhdr_valid = secfalse;
+  secbool rechecked_hdr_valid = secfalse;
+  secbool rechecked_code_valid = secfalse;
+
+  set_handle_flash_ecc_error(sectrue);
+  volatile secbool recheck_result = verify_firmware(
+      &rechecked_vhdr, &rechecked_hdr, &rechecked_vhdr_valid,
+      &rechecked_hdr_valid, &rechecked_code_valid, NULL, 0);
+  set_handle_flash_ecc_error(secfalse);
+
+  // This only separates the two checks in time. The recheck and encoded state
+  // checks below provide the fail-closed authorization decision.
+  wait_random();
+
+  if (firmware_verification_valid(recheck_result, rechecked_vhdr_valid,
+                                  rechecked_hdr_valid,
+                                  rechecked_code_valid) != sectrue ||
+      firmware_headers_match(expected_vhdr, expected_hdr, &rechecked_vhdr,
+                             &rechecked_hdr) != sectrue) {
+    return secfalse;
+  }
+
+  *actual_hdr = rechecked_hdr;
+  return sectrue;
+}
+
 static BOOT_TARGET decide_boot_target(vendor_header* const vhdr,
                                       image_header* const hdr,
                                       secbool* vhdr_valid, secbool* hdr_valid,
@@ -685,7 +771,8 @@ static BOOT_TARGET decide_boot_target(vendor_header* const vhdr,
   }
 
   // check firmware
-  if (all_good != sectrue) {
+  if (firmware_verification_valid(all_good, *vhdr_valid, *hdr_valid,
+                                  *code_valid) != sectrue) {
     boot_target = BOOT_TARGET_BOOTLOADER;
     return boot_target;
   }
@@ -903,6 +990,13 @@ int main(void) {
     }
 
     display_clear();
+
+    if (verify_firmware_before_boot(&vhdr, &hdr, &hdr) != sectrue) {
+      error_shutdown("Firmware verification", "failed before boot", NULL,
+                     "Tap to restart.");
+      return -1;
+    }
+
     bus_fault_disable();
 
     // enable firmware region
