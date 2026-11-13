@@ -2,6 +2,24 @@
 
   .text
 
+  .global HardFault_Handler
+  .type HardFault_Handler, STT_FUNC
+HardFault_Handler:
+  // Do not use the faulting MSP: stacking may have failed at the stack guard.
+  cpsid if
+  ldr r0, =main_stack_base
+  msr msp, r0
+  b bootloader_hardfault_handler
+
+  .global MemManage_Handler
+  .type MemManage_Handler, STT_FUNC
+MemManage_Handler:
+  // The stack guard is an MPU fault, so recover a known-good MSP first.
+  cpsid if
+  ldr r0, =main_stack_base
+  msr msp, r0
+  b shutdown_privileged
+
   .global reset_handler
   .type reset_handler, STT_FUNC
 reset_handler:
