@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
 from trezor.crypto import bip32
-from trezor.enums import InputScriptType
+from trezor.enums import ButtonRequestType, InputScriptType
 from trezor.lvglui.scrs import lv
 from trezor.messages import Address
-from trezor.ui.layouts import show_address
+from trezor.ui.layouts import confirm_action, show_address
 
 from apps.common.address_mac import get_address_mac
 from apps.common.paths import address_n_to_str, validate_path
@@ -113,6 +113,21 @@ async def get_address(
                 xpub_paths = [
                     _format_relative_path(hd.address_n) for hd in msg.multisig.pubkeys
                 ]
+                if any(
+                    hd.address_n != msg.multisig.pubkeys[0].address_n
+                    for hd in msg.multisig.pubkeys[1:]
+                ):
+                    await confirm_action(
+                        ctx,
+                        "multisig_paths",
+                        title="Different cosigner paths",
+                        description=(
+                            "This multisig wallet uses different paths for its cosigners. "
+                            "Save the complete wallet descriptor and every path to recover it."
+                        ),
+                        primary_color=ctx.primary_color,
+                        br_code=ButtonRequestType.Address,
+                    )
             multisig_index = multisig_pubkey_index(msg.multisig, node.public_key())
 
             title = _(i18n_keys.TITLE__STR_MULTISIG_ADDRESS_STR_OF_STR).format(
