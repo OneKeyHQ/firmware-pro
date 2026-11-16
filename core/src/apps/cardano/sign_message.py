@@ -30,6 +30,12 @@ async def sign_message(
     from trezor.lvglui.scrs import lv
     from . import ICON, PRIMARY_COLOR
 
+    # CIP-8's unprotected hashed flag uses 28-byte digests.
+    if len(msg.message) == 28 and any(
+        byte < 0x20 or byte > 0x7E for byte in msg.message
+    ):
+        raise wire.DataError("Signing probable hashes is not supported")
+
     ctx.primary_color, ctx.icon_path = lv.color_hex(PRIMARY_COLOR), ICON
 
     await paths.validate_path(
