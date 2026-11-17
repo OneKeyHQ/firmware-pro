@@ -120,12 +120,9 @@ async def sign_tx_eip7702(
     node = keychain.derive(msg.address_n, force_strict=False)
     from_str = address_from_bytes(node.ethereum_pubkeyhash(), network)
 
-    if delegate_chain_id == 0:
-        delegate_network_name = "ALL"
-    else:
-        delegate_network_name = get_display_network_name(network)
-        if delegate_network_name == "EVM":
-            delegate_network_name = str(delegate_chain_id)
+    delegate_network_name = get_display_network_name(network)
+    if delegate_network_name == "EVM":
+        delegate_network_name = str(delegate_chain_id)
     delegator_name, delegator_icon_path, initial_data = get_delegator_info(
         delegate_chain_id, delegate_addr
     )
@@ -332,12 +329,14 @@ def check_common_fields(msg: EthereumSignTxEIP7702) -> None:
 
     if msg.chain_id == 0:
         raise wire.DataError("Chain ID out of bounds")
+    if networks.by_chain_id(msg.chain_id) is networks.UNKNOWN_NETWORK:
+        raise wire.DataError("Unknown network")
     if len(msg.authorization_list) == 0:
         raise wire.DataError("Authorization list is empty")
     if len(msg.authorization_list) > 1:
         raise wire.DataError("Only support Self-sponsoring transaction now")
     for authorization in msg.authorization_list:
-        if authorization.chain_id not in (0, msg.chain_id):
+        if authorization.chain_id != msg.chain_id:
             raise wire.DataError("Authorization chain ID invalid")
         if len(authorization.address) != 42:
             raise wire.DataError("Authorization address invalid, should start with 0x")

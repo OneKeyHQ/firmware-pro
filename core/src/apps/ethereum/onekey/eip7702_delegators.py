@@ -32,24 +32,35 @@ def is_revoke_delegator(address: str) -> bool:
 
 
 def _delegator_iterator(chain_id: int) -> Iterator[tuple[str, str, str]]:
+    if chain_id <= 0:
+        return
+
     yield (
         "Revoke",
         REVOKE_DELEGATOR,
         "",  # can be any value
     )
-    # if chain_id == 1:  # ETH
-    yield (  # delegator provider name, delegator address, initial hex data
-        "OKX",
-        "0x80296FF8D1ED46f8e3C7992664D13B833504c2Bb",
-        "8129fc1c",  # method id of `initialize()`
-    )
-    yield (
-        "MetaMask",
-        "0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B",
-        "",  # can only be empty value
-    )
-    yield (
-        "Simple7702",
-        "0x4Cd241E8d1510e30b2076397afc7508Ae59C66c9",
-        "",  # can only be empty value
-    )
+    # Bounded reviewed allowlist, not a complete deployment registry.
+    # OKX: https://github.com/okx/wallet-core/releases/tag/v1.0.0
+    if chain_id in (1, 11155111):
+        yield (  # delegator provider name, delegator address, initial hex data
+            "OKX",
+            "0x80296FF8D1ED46f8e3C7992664D13B833504c2Bb",
+            "8129fc1c",  # method id of `initialize()`
+        )
+
+    # MetaMask: Trezor afd4279ca0e9d4241eb64add995d2f7f36391af4
+    if chain_id in (1, 100, 8453, 42161):
+        yield (
+            "MetaMask",
+            "0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B",
+            "",  # can only be empty value
+        )
+
+    # https://github.com/eth-infinitism/account-abstraction/blob/v0.8.0/deployments/ethereum/Simple7702Account.json
+    if chain_id == 1:
+        yield (
+            "Simple7702",
+            "0x4Cd241E8d1510e30b2076397afc7508Ae59C66c9",
+            "",  # can only be empty value
+        )
