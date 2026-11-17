@@ -293,11 +293,8 @@ def sign_authorization(
 ) -> list[EthereumAuthorizationSignature]:
     authorization_signatures: list[EthereumAuthorizationSignature] = []
     for authorization in msg.authorization_list:
-        if authorization.address_n:
-            node = keychain.derive(authorization.address_n, force_strict=False)
-        else:
-            node = keychain.derive(msg.address_n, force_strict=False)
         if not authorization.signature:
+            node = keychain.derive(msg.address_n, force_strict=False)
             digest = make_authorization_digest(authorization)
             signature = secp256k1.sign(
                 node.private_key(), digest, False, secp256k1.CANONICAL_SIG_ETHEREUM
@@ -353,10 +350,11 @@ def check_common_fields(msg: EthereumSignTxEIP7702) -> None:
             if len(authorization.signature.s) != 32:
                 raise wire.DataError("Authorization signature s invalid")
         else:
-            if len(authorization.address_n) == 0:
-                sender_nonce = int.from_bytes(msg.nonce, "big")
-                if nonce != sender_nonce + 1:
-                    raise wire.DataError("Authority nonce invalid")
+            if authorization.address_n and authorization.address_n != msg.address_n:
+                raise wire.DataError("Authorization path invalid")
+            sender_nonce = int.from_bytes(msg.nonce, "big")
+            if nonce != sender_nonce + 1:
+                raise wire.DataError("Authority nonce invalid")
 
 
 async def validate_delegate(
