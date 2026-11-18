@@ -189,8 +189,12 @@ FRESULT emmc_fs_f_stat(const TCHAR* path_buff, FILINFO* fno)
 
     FRESULT fresult;
 
+    if ( path_buff == NULL || path_buff[0] == '\0' )
+    {
+        fresult = FR_INVALID_NAME;
+    }
     // check if it's volume root
-    if ( ':' == path_buff[strlen(path_buff) - 1] )
+    else if ( strcmp(path_buff, "0:") == 0 || strcmp(path_buff, "1:") == 0 )
     {
         // wipe and fill FILINFO as f_stat won't work on root folder
         if ( fno != NULL )
@@ -253,8 +257,10 @@ bool emmc_fs_path_info(const char* path_buff, EMMC_PATH_INFO* file_info)
     // status update
     OKEMMC_DBG_STATUS_SETUP();
 
-    if ( !emmc_wrapper_status.is_inited )
+    if ( !emmc_wrapper_status.is_inited || file_info == NULL )
         return false;
+
+    memset(file_info, 0x00, sizeof(*file_info));
 
     // get info
     FILINFO finfo;
@@ -270,7 +276,7 @@ bool emmc_fs_path_info(const char* path_buff, EMMC_PATH_INFO* file_info)
         file_info->size = finfo.fsize;
         file_info->date.year = (finfo.fdate >> 9) + 1980;
         file_info->date.month = (finfo.fdate >> 5) & 15;
-        file_info->date.month = finfo.fdate & 31;
+        file_info->date.day = finfo.fdate & 31;
         file_info->time.hour = (finfo.ftime >> 11);
         file_info->time.minute = (finfo.ftime >> 5) & 63;
         file_info->time.second = finfo.ftime & 31;
