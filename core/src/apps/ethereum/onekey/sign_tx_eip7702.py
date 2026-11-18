@@ -137,7 +137,7 @@ async def sign_tx_eip7702(
             raise wire.DataError("Calldata is expected to be empty")
     if msg.data_length > 0 and not is_turbomode:
         await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
-    show_details = await require_show_overview_eip7702(
+    await require_show_overview_eip7702(
         ctx,
         from_str,
         delegate_addr,
@@ -145,22 +145,20 @@ async def sign_tx_eip7702(
         delegator_name,
         delegator_icon_path,
     )
-    if show_details:
-        node = keychain.derive(msg.address_n, force_strict=False)
-        _recipient_str = address_from_bytes(recipient, network)  # noqa: F841
-        await require_confirm_eip7702(
-            ctx,
-            from_str,
-            delegate_addr,
-            delegate_network_name,
-            value,
-            int.from_bytes(msg.nonce, "big"),
-            int.from_bytes(msg.max_priority_fee, "big"),
-            int.from_bytes(msg.max_gas_fee, "big"),
-            int.from_bytes(msg.gas_limit, "big"),
-            msg.chain_id,
-            delegator_icon_path,
-        )
+    await require_confirm_eip7702(
+        ctx,
+        from_str,
+        address_from_bytes(recipient, network),
+        delegate_addr,
+        delegate_network_name,
+        value,
+        int.from_bytes(msg.nonce, "big"),
+        int.from_bytes(msg.max_priority_fee, "big"),
+        int.from_bytes(msg.max_gas_fee, "big"),
+        int.from_bytes(msg.gas_limit, "big"),
+        msg.chain_id,
+        delegator_icon_path,
+    )
     authorization_signatures = sign_authorization(msg, keychain)
     authorization_list = [
         EthereumAuthorizationOneKey(

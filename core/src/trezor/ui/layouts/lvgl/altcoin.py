@@ -195,6 +195,7 @@ async def confirm_total_eip7702(
     ctx: wire.GenericContext,
     title: str,
     authorty_addr: str,
+    recipient: str,
     delegate_addr: str | None,
     amount: str,
     nonce: str,
@@ -209,6 +210,7 @@ async def confirm_total_eip7702(
     screen = TransactionDetailsEIP7702(
         title,
         authorty_addr,
+        recipient,
         delegate_addr,
         amount,
         nonce,

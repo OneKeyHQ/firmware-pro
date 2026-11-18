@@ -165,6 +165,7 @@ async def show_invalid_delegate(ctx: Context) -> None:
 def require_confirm_eip7702(
     ctx: Context,
     authorty_addr: str,
+    recipient: str,
     delegate_addr: str,
     authority_network: str,
     amount: int,
@@ -188,6 +189,7 @@ def require_confirm_eip7702(
         ctx,
         title,
         authorty_addr,
+        recipient,
         delegate_addr if not is_revoke else None,
         format_ethereum_amount(amount, None, chain_id),
         str(nonce),

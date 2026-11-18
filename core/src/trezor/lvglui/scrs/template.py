@@ -1319,6 +1319,7 @@ class TransactionDetailsEIP7702(TransactionDetailsBase):
         self,
         title: str,
         authorty_addr: str,
+        recipient: str,
         delegate_addr: str | None,
         value: str,
         nonce: str,
@@ -1336,6 +1337,7 @@ class TransactionDetailsEIP7702(TransactionDetailsBase):
             icon_path,
             direction_section=(
                 (_(i18n_keys.FIELDS_ACCOUNT), authorty_addr),
+                (_(i18n_keys.LIST_KEY__TO__COLON), recipient),
                 (_(i18n_keys.FIELDS_DELEGATE_TO), delegate_addr),
             ),
             more_section=(
