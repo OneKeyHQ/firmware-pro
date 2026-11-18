@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 
 TX_TYPE = 4
 AUTHORIZATION_MAGIC = 0x05
+SECP256K1_ORDER = (
+    0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+)
+SECP256K1_HALF_ORDER = SECP256K1_ORDER // 2
 
 
 def authorization_list_item_length(item: EthereumAuthorizationOneKey) -> int:
@@ -119,6 +123,7 @@ async def sign_tx_eip7702(
     value = int.from_bytes(msg.value, "big")
     node = keychain.derive(msg.address_n, force_strict=False)
     from_str = address_from_bytes(node.ethereum_pubkeyhash(), network)
+    validate_presigned_authorizations(msg, node.ethereum_pubkeyhash())
 
     delegate_network_name = get_display_network_name(network)
     if delegate_network_name == "EVM":
@@ -286,6 +291,28 @@ def make_authorization_digest(msg: EthereumAuthorizationOneKey) -> bytes:
     return digest
 
 
+def validate_presigned_authorizations(
+    msg: EthereumSignTxEIP7702, sender_address: bytes
+) -> None:
+    for authorization in msg.authorization_list:
+        signature = authorization.signature
+        if signature is None:
+            continue
+
+        recovered_pubkey = secp256k1.verify_recover(
+            bytes([27 + signature.y_parity]) + signature.r + signature.s,
+            make_authorization_digest(authorization),
+        )
+        if recovered_pubkey is None:
+            raise wire.DataError("Authorization signature invalid")
+
+        recovered_address = sha3_256(
+            recovered_pubkey[1:], keccak=True
+        ).digest()[-20:]
+        if recovered_address != sender_address:
+            raise wire.DataError("Authorization signer invalid")
+
+
 def sign_authorization(
     msg: EthereumSignTxEIP7702, keychain: Keychain
 ) -> list[EthereumAuthorizationSignature]:
@@ -336,23 +363,29 @@ def check_common_fields(msg: EthereumSignTxEIP7702) -> None:
         if len(authorization.address) != 42:
             raise wire.DataError("Authorization address invalid, should start with 0x")
         nonce = int.from_bytes(authorization.nonce, "big")
-        if nonce >= 2**64:
+        if nonce >= 2**64 - 1:
             raise wire.DataError("Authorization nonce invalid")
+        sender_nonce = int.from_bytes(msg.nonce, "big")
+        if nonce != sender_nonce + 1:
+            raise wire.DataError("Authority nonce invalid")
         if len(authorization.address_n) > 0 and authorization.signature:
             raise wire.DataError("Authorization contains both address_n and signature")
         elif authorization.signature:
-            if authorization.signature.y_parity >= 2**8:
+            if authorization.signature.y_parity not in (0, 1):
                 raise wire.DataError("Authorization signature y parity invalid")
             if len(authorization.signature.r) != 32:
                 raise wire.DataError("Authorization signature r invalid")
             if len(authorization.signature.s) != 32:
                 raise wire.DataError("Authorization signature s invalid")
+            r = int.from_bytes(authorization.signature.r, "big")
+            s = int.from_bytes(authorization.signature.s, "big")
+            if r == 0 or r >= SECP256K1_ORDER:
+                raise wire.DataError("Authorization signature r invalid")
+            if s == 0 or s > SECP256K1_HALF_ORDER:
+                raise wire.DataError("Authorization signature s invalid")
         else:
             if authorization.address_n and authorization.address_n != msg.address_n:
                 raise wire.DataError("Authorization path invalid")
-            sender_nonce = int.from_bytes(msg.nonce, "big")
-            if nonce != sender_nonce + 1:
-                raise wire.DataError("Authority nonce invalid")
 
 
 async def validate_delegate(
