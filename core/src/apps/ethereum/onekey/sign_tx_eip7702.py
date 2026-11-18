@@ -50,19 +50,37 @@ SECP256K1_ORDER = (
 SECP256K1_HALF_ORDER = SECP256K1_ORDER // 2
 
 
-def authorization_list_item_length(item: EthereumAuthorizationOneKey) -> int:
+def rlp_integer(value: bytes) -> bytes:
+    return value.lstrip(b"\x00")
+
+
+def transaction_prefix(msg: EthereumSignTxEIP7702, address: bytes) -> tuple:
+    return (
+        msg.chain_id,
+        rlp_integer(msg.nonce),
+        rlp_integer(msg.max_priority_fee),
+        rlp_integer(msg.max_gas_fee),
+        rlp_integer(msg.gas_limit),
+        address,
+        rlp_integer(msg.value),
+    )
+
+
+def authorization_list_item(item: EthereumAuthorizationOneKey) -> list:
     if item.signature is None:
         raise wire.DataError("Authorization signature is required")
-    return rlp.length(
-        [
-            item.chain_id,
-            bytes_from_address(item.address),
-            item.nonce,
-            item.signature.y_parity,
-            item.signature.r,
-            item.signature.s,
-        ]
-    )
+    return [
+        item.chain_id,
+        bytes_from_address(item.address),
+        rlp_integer(item.nonce),
+        item.signature.y_parity,
+        rlp_integer(item.signature.r),
+        rlp_integer(item.signature.s),
+    ]
+
+
+def authorization_list_item_length(item: EthereumAuthorizationOneKey) -> int:
+    return rlp.length(authorization_list_item(item))
 
 
 def authorization_list_length(
@@ -82,19 +100,7 @@ def write_authorization_list(
     )
     rlp.write_header(w, payload_length, rlp.LIST_HEADER_BYTE)
     for item in authorization_list:
-        if item.signature is None:
-            raise wire.DataError("Authorization signature is required")
-        rlp.write(
-            w,
-            [
-                item.chain_id,
-                bytes_from_address(item.address),
-                item.nonce,
-                item.signature.y_parity,
-                item.signature.r,
-                item.signature.s,
-            ],
-        )
+        rlp.write(w, authorization_list_item(item))
 
 
 @with_keychain_from_chain_id
@@ -181,7 +187,9 @@ async def sign_tx_eip7702(
     data += msg.data_initial_chunk
     data_left = data_total - len(msg.data_initial_chunk)
 
-    total_length = get_total_length(msg, data_total, authorization_list)
+    total_length = get_total_length(
+        msg, data_total, authorization_list, address_bytes
+    )
 
     sha = HashWriter(sha3_256(keccak=True))
 
@@ -189,15 +197,7 @@ async def sign_tx_eip7702(
 
     rlp.write_header(sha, total_length, rlp.LIST_HEADER_BYTE)
 
-    fields: tuple[rlp.RLPItem, ...] = (
-        msg.chain_id,
-        msg.nonce,
-        msg.max_priority_fee,
-        msg.max_gas_fee,
-        msg.gas_limit,
-        address_bytes,
-        msg.value,
-    )
+    fields = transaction_prefix(msg, address_bytes)
     for field in fields:
         rlp.write(sha, field)
 
@@ -234,19 +234,11 @@ def get_total_length(
     msg: EthereumSignTxEIP7702,
     data_total: int,
     authorization_list: list[EthereumAuthorizationOneKey],
+    address_bytes: bytes,
 ) -> int:
     length = 0
 
-    fields: tuple[rlp.RLPItem, ...] = (
-        msg.nonce,
-        msg.gas_limit,
-        bytes_from_address(msg.to),
-        msg.value,
-        msg.chain_id,
-        msg.max_gas_fee,
-        msg.max_priority_fee,
-    )
-    for field in fields:
+    for field in transaction_prefix(msg, address_bytes):
         length += rlp.length(field)
 
     length += rlp.header_length(data_total, msg.data_initial_chunk)
@@ -291,7 +283,10 @@ def check(msg: EthereumSignTxEIP7702) -> None:
 def make_authorization_digest(msg: EthereumAuthorizationOneKey) -> bytes:
     keccak_256 = HashWriter(sha3_256(keccak=True))
     keccak_256.append(AUTHORIZATION_MAGIC)
-    rlp.write(keccak_256, [msg.chain_id, bytes_from_address(msg.address), msg.nonce])
+    rlp.write(
+        keccak_256,
+        [msg.chain_id, bytes_from_address(msg.address), rlp_integer(msg.nonce)],
+    )
     digest = keccak_256.get_digest()
     return digest
 
