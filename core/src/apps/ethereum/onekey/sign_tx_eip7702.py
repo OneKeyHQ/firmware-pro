@@ -136,7 +136,7 @@ async def sign_tx_eip7702(
 
         if initial_data:
             calldata = unhexlify(initial_data)
-            if calldata != msg.data_initial_chunk:
+            if data_total != len(calldata) or calldata != msg.data_initial_chunk:
                 raise wire.DataError("Invalid calldata provided")
         elif msg.data_initial_chunk:
             raise wire.DataError("Calldata is expected to be empty")
