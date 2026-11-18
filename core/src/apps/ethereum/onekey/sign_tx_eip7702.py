@@ -19,6 +19,7 @@ from .. import networks
 from ..helpers import (
     address_from_bytes,
     bytes_from_address,
+    derive_signing_node,
     get_color_and_icon,
     get_display_network_name,
 )
@@ -164,7 +165,7 @@ async def sign_tx_eip7702(
         msg.chain_id,
         delegator_icon_path,
     )
-    authorization_signatures = sign_authorization(msg, keychain)
+    authorization_signatures = sign_authorization(msg, keychain, from_str, network)
     authorization_list = [
         EthereumAuthorizationOneKey(
             address=authorization.address,
@@ -219,7 +220,9 @@ async def sign_tx_eip7702(
     write_authorization_list(sha, authorization_list)
 
     digest = sha.get_digest()
-    result = sign_digest(msg, keychain, digest, authorization_signatures)
+    result = sign_digest(
+        msg, keychain, digest, authorization_signatures, from_str, network
+    )
 
     if not is_turbomode:
         await confirm_final(ctx, get_display_network_name(network))
@@ -259,8 +262,10 @@ def sign_digest(
     keychain: Keychain,
     digest: bytes,
     authorization_signatures: list[EthereumAuthorizationSignature],
+    expected_address: str,
+    network: networks.EthereumNetworkInfo,
 ) -> EthereumTxRequest:
-    node = keychain.derive(msg.address_n, force_strict=False)
+    node = derive_signing_node(keychain, msg.address_n, expected_address, network)
     signature = secp256k1.sign(
         node.private_key(), digest, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
@@ -314,12 +319,17 @@ def validate_presigned_authorizations(
 
 
 def sign_authorization(
-    msg: EthereumSignTxEIP7702, keychain: Keychain
+    msg: EthereumSignTxEIP7702,
+    keychain: Keychain,
+    expected_address: str,
+    network: networks.EthereumNetworkInfo,
 ) -> list[EthereumAuthorizationSignature]:
     authorization_signatures: list[EthereumAuthorizationSignature] = []
     for authorization in msg.authorization_list:
         if not authorization.signature:
-            node = keychain.derive(msg.address_n, force_strict=False)
+            node = derive_signing_node(
+                keychain, msg.address_n, expected_address, network
+            )
             digest = make_authorization_digest(authorization)
             signature = secp256k1.sign(
                 node.private_key(), digest, False, secp256k1.CANONICAL_SIG_ETHEREUM

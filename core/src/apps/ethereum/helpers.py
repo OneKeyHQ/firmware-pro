@@ -49,11 +49,13 @@ def address_from_bytes(
     return "0x" + "".join(_maybe_upper(i) for i in range(len(address_hex)))
 
 
-def derive_signing_node(keychain, address_n, expected_address: str):
+def derive_signing_node(
+    keychain, address_n, expected_address: str, network=networks.UNKNOWN_NETWORK
+):
     # THD89 signing uses the SE's selected key. Re-derive after confirmations
     # and verify it remains the account that was displayed to the user.
     node = keychain.derive(address_n, force_strict=False)
-    if address_from_bytes(node.ethereum_pubkeyhash()) != expected_address:
+    if address_from_bytes(node.ethereum_pubkeyhash(), network) != expected_address:
         raise wire.ProcessError("Signing account changed")
     return node
 
