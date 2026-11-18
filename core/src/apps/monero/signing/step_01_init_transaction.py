@@ -36,6 +36,8 @@ async def init_transaction(
     if state.client_version < 3:
         raise ValueError("Client version not supported")
 
+    _check_payment_id(tsx_data)
+
     state.fee = state.fee if state.fee > 0 else 0
     state.tx_priv = crypto.random_scalar()
     state.tx_pub = crypto.scalarmult_base_into(None, state.tx_priv)
@@ -308,6 +310,18 @@ def _precompute_subaddr(state: State, account: int, indices: list[int]) -> None:
     Single point can have multiple extended coordinates representation - would not match during subaddress search.
     """
     monero.compute_subaddresses(state.creds, account, indices, state.subaddresses)
+
+
+def _check_payment_id(tsx_data: MoneroTransactionData) -> None:
+    from trezor.wire import DataError
+
+    payment_id = tsx_data.payment_id
+    size = len(payment_id) if payment_id is not None else 0
+    if size not in (0, 8, 32):
+        raise DataError("Payment ID size invalid")
+
+    if tsx_data.integrated_indices and size != 8:
+        raise DataError("Integrated payment ID must be 8 bytes")
 
 
 def _process_payment_id(state: State, tsx_data: MoneroTransactionData) -> None:
