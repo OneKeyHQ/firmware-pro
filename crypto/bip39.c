@@ -124,15 +124,15 @@ int mnemonic_to_bits(const char *mnemonic, uint8_t *bits) {
 
   char current_word[10] = {0};
   uint32_t j = 0, ki = 0, bi = 0;
+  int result_bits = 0;
   uint8_t result[32 + 1] = {0};
 
-  memzero(result, sizeof(result));
   i = 0;
   while (mnemonic[i]) {
     j = 0;
     while (mnemonic[i] != ' ' && mnemonic[i] != 0) {
       if (j >= sizeof(current_word) - 1) {
-        return 0;
+        goto cleanup;
       }
       current_word[j] = mnemonic[i];
       i++;
@@ -144,7 +144,7 @@ int mnemonic_to_bits(const char *mnemonic, uint8_t *bits) {
     }
     int k = mnemonic_find_word(current_word);
     if (k < 0) {  // word not found
-      return 0;
+      goto cleanup;
     }
     for (ki = 0; ki < 11; ki++) {
       result[bi / 8] |= (((uint32_t)k >> (10 - ki)) & 1U) << (7 - (bi % 8));
@@ -152,13 +152,17 @@ int mnemonic_to_bits(const char *mnemonic, uint8_t *bits) {
     }
   }
   if (bi != n * 11) {
-    return 0;
+    goto cleanup;
   }
   memcpy(bits, result, sizeof(result));
+  result_bits = n * 11;
+
+cleanup:
+  memzero(current_word, sizeof(current_word));
   memzero(result, sizeof(result));
 
   // returns amount of entropy + checksum BITS
-  return n * 11;
+  return result_bits;
 }
 
 int mnemonic_check(const char *mnemonic) {
