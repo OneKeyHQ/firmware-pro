@@ -46,7 +46,10 @@ impl FieldDef {
             2 => FieldType::Bool,
             3 => FieldType::Bytes,
             4 => FieldType::String,
-            5 => FieldType::Enum(unsafe { get_enum(self.enum_or_msg_offset) }),
+            5 => {
+                let offset = self.enum_or_msg_offset as usize;
+                FieldType::Enum(EnumDef::from_bytes(&ENUM_DEFS[offset..]))
+            }
             6 => FieldType::Msg(unsafe { get_msg(self.enum_or_msg_offset) }),
             7 => FieldType::Float,
             _ => unreachable!(),
@@ -105,7 +108,23 @@ impl FieldType {
 }
 
 pub struct EnumDef {
-    pub values: &'static [u16],
+    values: &'static [u8],
+}
+
+impl EnumDef {
+    fn from_bytes(data: &'static [u8]) -> Self {
+        // The generated table stores a count followed by little-endian values.
+        // Its byte storage has no u16 alignment guarantee.
+        let count = u16::from_le_bytes([data[0], data[1]]) as usize;
+        Self {
+            values: &data[2..2 + 2 * count],
+        }
+    }
+
+    pub fn contains(&self, value: u16) -> bool {
+        let bytes = value.to_le_bytes();
+        self.values.chunks_exact(2).any(|entry| entry == bytes)
+    }
 }
 
 #[repr(C, packed)]
@@ -222,26 +241,6 @@ pub unsafe fn get_msg(msg_offset: u16) -> MsgDef {
             is_experimental,
             wire_id,
             offset: msg_offset,
-        }
-    }
-}
-
-unsafe fn get_enum(enum_offset: u16) -> EnumDef {
-    // #[repr(C, packed)]
-    // struct EnumDef {
-    //     count: u16,
-    //     vals: [u16],
-    // }
-
-    // SAFETY: `enum_offset` has to point to a beginning of a valid enum
-    // definition inside `ENUM_DEFS`.
-    unsafe {
-        let ptr = ENUM_DEFS.as_ptr().add(enum_offset as usize);
-        let count = (ptr as *const u16).offset(0).read() as usize;
-        let vals = ptr.offset(2);
-
-        EnumDef {
-            values: slice::from_raw_parts(vals.cast(), count),
         }
     }
 }
