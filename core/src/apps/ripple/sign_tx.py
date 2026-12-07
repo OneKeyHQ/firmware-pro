@@ -6,7 +6,7 @@ from trezor.crypto.hashlib import sha512
 from trezor.enums import ButtonRequestType
 from trezor.lvglui.scrs import lv
 from trezor.messages import RippleSignedTx, RippleSignTx
-from trezor.ui.layouts import confirm_action, confirm_final
+from trezor.ui.layouts import confirm_action, confirm_signing, show_transaction_signed
 from trezor.wire import ProcessError
 
 from apps.common import paths
@@ -48,20 +48,18 @@ async def sign_tx(
             primary_color=ctx.primary_color,
             br_code=ButtonRequestType.SignTx,
         )
-    if await layout.require_should_show_more(
-        ctx, msg.payment.destination, msg.payment.amount
-    ):
-        await layout.require_confirm_fee(
-            ctx,
-            source_address,
-            msg.payment.destination,
-            msg.fee,
-            msg.payment.amount,
-            msg.payment.destination_tag,
-        )
+    await layout.require_confirm_fee(
+        ctx,
+        source_address,
+        msg.payment.destination,
+        msg.fee,
+        msg.payment.amount,
+        msg.payment.destination_tag,
+    )
+    await confirm_signing(ctx, "XRP")
     signature = ecdsa_sign(node.private_key(), first_half_of_sha512(to_sign))
-    await confirm_final(ctx, "XRP")
     tx = serialize(msg, source_address, pubkey=node.public_key(), signature=signature)
+    await show_transaction_signed()
     return RippleSignedTx(signature=signature, serialized_tx=tx)
 
 
