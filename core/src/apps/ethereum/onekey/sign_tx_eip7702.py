@@ -10,7 +10,7 @@ from trezor.messages import (
     EthereumAuthorizationSignature as EthereumAuthorizationSignature,
     EthereumTxRequestOneKey as EthereumTxRequest,
 )
-from trezor.ui.layouts import confirm_final
+from trezor.ui.layouts import confirm_signing, show_transaction_signed
 from trezor.utils import HashWriter
 
 from apps.common import paths
@@ -44,9 +44,7 @@ if TYPE_CHECKING:
 
 TX_TYPE = 4
 AUTHORIZATION_MAGIC = 0x05
-SECP256K1_ORDER = (
-    0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-)
+SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 SECP256K1_HALF_ORDER = SECP256K1_ORDER // 2
 
 
@@ -114,7 +112,8 @@ async def sign_tx_eip7702(
     await paths.validate_path(ctx, keychain, msg.address_n, force_strict=False)
 
     data_total = msg.data_length
-    is_turbomode = device.is_turbomode_enabled()
+    # EIP-7702 confirmations do not describe the calldata or show a Turbo warning.
+    use_turbomode = data_total == 0 and device.is_turbomode_enabled()
     if msg.chain_id:
         network = networks.by_chain_id(msg.chain_id)
     else:
@@ -147,7 +146,7 @@ async def sign_tx_eip7702(
                 raise wire.DataError("Invalid calldata provided")
         elif msg.data_initial_chunk:
             raise wire.DataError("Calldata is expected to be empty")
-    if msg.data_length > 0 and not is_turbomode:
+    if data_total > 0:
         await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
     await require_show_overview_eip7702(
         ctx,
@@ -187,9 +186,7 @@ async def sign_tx_eip7702(
     data += msg.data_initial_chunk
     data_left = data_total - len(msg.data_initial_chunk)
 
-    total_length = get_total_length(
-        msg, data_total, authorization_list, address_bytes
-    )
+    total_length = get_total_length(msg, data_total, authorization_list, address_bytes)
 
     sha = HashWriter(sha3_256(keccak=True))
 
@@ -209,24 +206,24 @@ async def sign_tx_eip7702(
 
     while data_left > 0:
         resp = await send_request_chunk(ctx, data_left)
-        if not is_turbomode:
-            await require_confirm_data_chunks(
-                ctx, resp.data_chunk, data_total, data_total - data_left
-            )
+        await require_confirm_data_chunks(
+            ctx, resp.data_chunk, data_total, data_total - data_left
+        )
         data_left -= len(resp.data_chunk)
         sha.extend(resp.data_chunk)
 
     write_access_list(sha, msg.access_list)
     write_authorization_list(sha, authorization_list)
 
+    if not use_turbomode:
+        await confirm_signing(ctx, get_display_network_name(network))
+
     digest = sha.get_digest()
     result = sign_digest(
         msg, keychain, digest, authorization_signatures, from_str, network
     )
-
-    if not is_turbomode:
-        await confirm_final(ctx, get_display_network_name(network))
-
+    if not use_turbomode:
+        await show_transaction_signed()
     return result
 
 
@@ -306,9 +303,7 @@ def validate_presigned_authorizations(
         if recovered_pubkey is None:
             raise wire.DataError("Authorization signature invalid")
 
-        recovered_address = sha3_256(
-            recovered_pubkey[1:], keccak=True
-        ).digest()[-20:]
+        recovered_address = sha3_256(recovered_pubkey[1:], keccak=True).digest()[-20:]
         if recovered_address != sender_address:
             raise wire.DataError("Authorization signer invalid")
 
