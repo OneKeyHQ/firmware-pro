@@ -2,6 +2,8 @@
 import ustruct as struct
 from collections import namedtuple
 
+from trezor import wire
+
 from apps.solana.publickey import PublicKey
 
 
@@ -33,7 +35,7 @@ def _parse_optional_pubkey(data: bytes) -> PublicKey | None:
             return None
         if data[0] == 1 and len(data) >= 1 + PublicKey.LENGTH:
             return PublicKey(data[1 : 1 + PublicKey.LENGTH])
-    raise ValueError("Invalid optional SPL public key")
+    raise wire.DataError("Invalid optional SPL public key")
 
 
 # INITIALIZE_MINT_LAYOUT:
@@ -49,7 +51,7 @@ class INITIALIZE_MINT_LAYOUT(
     @staticmethod
     def parse(data: bytes) -> "INITIALIZE_MINT_LAYOUT":
         if len(data) < 34:
-            raise ValueError("Truncated InitializeMint instruction")
+            raise wire.DataError("Truncated InitializeMint instruction")
         mint_authority = PublicKey(data[1:33])
         return INITIALIZE_MINT_LAYOUT(
             decimals=data[0],
@@ -86,22 +88,20 @@ class AMOUNT_LAYOUT(
 
 # SET_AUTHORITY_LAYOUT:
 # "authority_type" / Int8ul,
-# "new_authority_option" / Int8ul,
-# "new_authority" / PUBLIC_KEY_LAYOUT
+# "new_authority" / optional public key,
 class SET_AUTHORITY_LAYOUT(
     namedtuple(
         "SET_AUTHORITY_LAYOUT",
-        ["authority_type", "new_authority_option", "new_authority"],
+        ["authority_type", "new_authority"],
     )
 ):
     @staticmethod
     def parse(data: bytes) -> "SET_AUTHORITY_LAYOUT":
-        authority_type, new_authority_option = struct.unpack("<2B", data[0:2])
-        new_authority = PublicKey(data[2:34])
+        if not data:
+            raise wire.DataError("Truncated SetAuthority instruction")
         return SET_AUTHORITY_LAYOUT(
-            authority_type=authority_type,
-            new_authority_option=new_authority_option,
-            new_authority=new_authority,
+            authority_type=data[0],
+            new_authority=_parse_optional_pubkey(data[1:]),
         )
 
 
