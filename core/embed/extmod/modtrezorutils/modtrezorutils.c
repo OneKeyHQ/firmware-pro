@@ -34,7 +34,6 @@
 #include "embed/extmod/trezorobj.h"
 
 #include <string.h>
-#include "blake2s.h"
 #include "common.h"
 #include "flash.h"
 #include "usb.h"
@@ -151,24 +150,6 @@ STATIC mp_obj_t mod_trezorutils_reset(void) {
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_0(mod_trezorutils_reset_obj,
                                  mod_trezorutils_reset);
-
-/// def firmware_hash(
-///     challenge: bytes | None = None,
-///     callback: Callable[[int, int], None] | None = None,
-/// ) -> bytes:
-///     """
-///     Computes the Blake2s hash of the firmware with an optional challenge as
-///     the key.
-///     """
-STATIC mp_obj_t mod_trezorutils_firmware_hash(size_t n_args,
-                                              const mp_obj_t *args) {
-  // we use onekey firmware hash
-  vstr_t vstr = {0};
-  vstr_init_len(&vstr, BLAKE2S_DIGEST_LENGTH);
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_trezorutils_firmware_hash_obj, 0,
-                                           2, mod_trezorutils_firmware_hash);
 
 /// def onekey_firmware_hash() -> bytes:
 ///     """
@@ -582,8 +563,6 @@ STATIC const mp_rom_map_elem_t mp_module_trezorutils_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_reboot2boardloader),
      MP_ROM_PTR(&mod_trezorutils_reboot2boardloader_obj)},
     {MP_ROM_QSTR(MP_QSTR_reset), MP_ROM_PTR(&mod_trezorutils_reset_obj)},
-    {MP_ROM_QSTR(MP_QSTR_firmware_hash),
-     MP_ROM_PTR(&mod_trezorutils_firmware_hash_obj)},
     {MP_ROM_QSTR(MP_QSTR_onekey_firmware_hash),
      MP_ROM_PTR(&mod_trezorutils_onekey_firmware_hash_obj)},
     {MP_ROM_QSTR(MP_QSTR_firmware_vendor),
