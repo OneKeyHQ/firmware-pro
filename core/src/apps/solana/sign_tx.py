@@ -44,18 +44,19 @@ async def sign_tx(
     # verify msg in length
     check(msg)
 
+    # parse message
+    try:
+        message, is_versioned_message = Message.deserialize(msg.raw_tx)
+    except BaseException as e:
+        raise wire.DataError(f"Invalid message {e}")
+    _validate_transaction_message(message)
+
     # path
     await paths.validate_path(ctx, keychain, msg.address_n)
 
     node = keychain.derive(msg.address_n)
     signer_pub_key_bytes = seed.remove_ed25519_prefix(node.public_key())
 
-    is_versioned_message = False
-    # parse message
-    try:
-        message, is_versioned_message = Message.deserialize(msg.raw_tx)
-    except BaseException as e:
-        raise wire.DataError(f"Invalid message {e}")
     sigs_count = message.header.num_required_signatures
     multiple_signers = sigs_count > 1  # noqa: F841
     accounts_keys = message.account_keys
@@ -151,6 +152,30 @@ async def sign_tx(
         await confirm_final(ctx, "SOL")
     signature = ed25519.sign(node.private_key(), msg.raw_tx)
     return SolanaSignedTx(signature=signature)
+
+
+def _validate_transaction_message(message: Message) -> None:
+    header = message.header
+    static_accounts = len(message.account_keys)
+    # The payer must be a writable signer and the header describes static keys.
+    if (
+        header.num_readonly_signed_accounts >= header.num_required_signatures
+        or header.num_required_signatures + header.num_readonly_unsigned_accounts
+        > static_accounts
+    ):
+        raise wire.DataError("Invalid Solana transaction header")
+
+    total_accounts = static_accounts + message.lookup_accounts_count
+    if message.has_empty_lookup or total_accounts > 256:
+        raise wire.DataError("Invalid Solana transaction account count")
+
+    for instruction in message.instructions:
+        # Only instruction accounts may refer to lookup table entries.
+        if not 0 < instruction.program_id_index < static_accounts:
+            raise wire.DataError("Invalid Solana transaction program index")
+        for index in instruction.accounts:
+            if index >= total_accounts:
+                raise wire.DataError("Invalid Solana transaction account index")
 
 
 def check(msg: SolanaSignTx):
