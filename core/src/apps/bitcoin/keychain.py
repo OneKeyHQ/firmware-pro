@@ -317,11 +317,15 @@ def with_keychain(func: HandlerWithCoinInfo[MsgOut]) -> Handler[MsgIn, MsgOut]:
         msg: MsgIn,
         auth_msg: MessageType | None = None,
     ) -> MsgOut:
+        auth_obj = (
+            authorization.from_cached_message(auth_msg)
+            if AuthorizeCoinJoin.is_type_of(auth_msg)
+            else None
+        )
         coin = get_coin_by_name(msg.coin_name)
         unlock_schemas = _get_unlock_schemas(msg, auth_msg, coin)
         keychain = await get_keychain_for_coin(ctx, coin, unlock_schemas)
-        if AuthorizeCoinJoin.is_type_of(auth_msg):
-            auth_obj = authorization.from_cached_message(auth_msg)
+        if auth_obj is not None:
             return await func(ctx, msg, keychain, coin, auth_obj)
         else:
             with keychain:

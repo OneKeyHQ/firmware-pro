@@ -67,5 +67,7 @@ class CoinJoinAuthorization:
 def from_cached_message(auth_msg: MessageType) -> CoinJoinAuthorization:
     if not AuthorizeCoinJoin.is_type_of(auth_msg):
         raise wire.ProcessError("Appropriate params was not found")
+    if auth_msg.max_rounds < 1:
+        raise wire.ProcessError("Unauthorized operation")
 
     return CoinJoinAuthorization(auth_msg)

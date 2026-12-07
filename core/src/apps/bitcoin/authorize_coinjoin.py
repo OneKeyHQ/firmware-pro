@@ -39,6 +39,9 @@ async def authorize_coinjoin(
     ):
         raise wire.DataError("Invalid coordinator name.")
 
+    if msg.max_rounds < 1:
+        raise wire.DataError("At least one CoinJoin round is required.")
+
     if msg.max_rounds > _MAX_ROUNDS and safety_checks.is_strict():
         raise wire.DataError("The number of rounds is unexpectedly large.")
 
