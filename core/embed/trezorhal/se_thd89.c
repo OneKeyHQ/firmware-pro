@@ -1624,9 +1624,13 @@ static secbool se_fp_verifyPin(const char *pin) {
 }
 static void reset_storage_and_restart(void) {
   error_pin_max_prompt();
-  se_reset_storage();
+  secbool reset_result = se_reset_storage();
   se_reset_se();
   se_fp_reset_se();
+  if (reset_result != sectrue) {
+    error_reset("Failed to erase storage.", NULL, NULL, NULL);
+    return;
+  }
   hal_delay(5000);
   restart();
 }
