@@ -821,7 +821,9 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 {
                     item->current_version[version_len] = '\0';
                 }
-                strncpy(item->new_version, format_ver("%d.%d.%d", thd89_hdr.version), sizeof(item->new_version));
+                strncpy(
+                    item->new_version, format_ver("%d.%d.%d", thd89_hdr.version), sizeof(item->new_version)
+                );
                 item->type = UPDATE_SE;
                 item->offset = p_data - buffer;
                 item->length = thd89_hdr.codelen + IMAGE_HEADER_SIZE;
@@ -1037,6 +1039,7 @@ static secbool firmware_install_confirm(void)
 
 static int update_firmware_from_file(uint8_t iface_num, const char* path, bool check_only)
 {
+    const bool resume_at_boot = iface_num == USB_IFACE_NULL;
     uint32_t update_data_len = 0;
 
     // wipe whole buffer
@@ -1223,7 +1226,7 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         return 0;
     }
 
-    if ( iface_num != USB_IFACE_NULL )
+    if ( !resume_at_boot )
     {
         if ( !firmware_install_confirm_vendor_or_purpose_change() )
         {
@@ -1239,9 +1242,9 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         send_success_nocheck(iface_num, "Firmware install confirmed");
     }
 
-    enable_usb_tiny_task(iface_num == USB_IFACE_NULL ? true : false);
+    enable_usb_tiny_task(resume_at_boot);
 
-    if ( iface_num == USB_IFACE_NULL )
+    if ( resume_at_boot )
     {
         iface_num = USB_IFACE_NUM;
     }
@@ -1426,10 +1429,16 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         ui_screen_install_title_clear();
         ui_screen_progress_bar_init("System Firmware", NULL, current_percent);
 
-        // selectively wipe user data and reset se
-        if ( update_info.mcu_update_info.wipe_required )
+        // Complete the required storage wipe before installing the MCU firmware.
+        if ( update_info.mcu_update_info.wipe_required && se_reset_storage() != sectrue )
         {
-            se_reset_storage();
+            send_failure_nocheck(iface_num, FailureType_Failure_ProcessError, "Storage wipe failed!");
+            disable_usb_tiny_task();
+            if ( resume_at_boot )
+            {
+                error_shutdown("Firmware update failed", "Storage wipe failed", NULL, NULL);
+            }
+            return -1;
         }
 
         char err_msg[64];
