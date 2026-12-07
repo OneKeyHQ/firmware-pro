@@ -487,14 +487,67 @@ def confirm_empty_typed_message(ctx: Context) -> Awaitable[None]:
     )
 
 
+def format_domain_text(text: str) -> str:
+    if not text:
+        return "''"
+    if text == "''":
+        return "\\x27\\x27"
+
+    fragments = []
+    start = 0
+    for index, char in enumerate(text):
+        code = ord(char)
+        # LVGL interprets hashes as formatting. Keep them and literal
+        # backslashes distinguishable from generated escapes.
+        if char == "\\":
+            escaped = "\\\\"
+        elif char == "#" or code < 32 or 127 <= code <= 159:
+            escaped = f"\\x{code:02x}"
+        elif (
+            # Preserve printable ranges with glyphs in all domain fonts.
+            code < 127
+            or 0x00C0 <= code <= 0x00FF  # Latin-1 letters and signs
+            or 0x0410 <= code <= 0x044F  # Cyrillic
+            or code in (0x0401, 0x0451)  # Cyrillic Yo
+            or 0x3041 <= code <= 0x3096  # Hiragana
+            or 0x30A1 <= code <= 0x30FC  # Katakana
+            or 0x4E00 <= code <= 0x9FA5  # Han
+            or 0xAC00 <= code <= 0xD7A3  # Hangul
+        ):
+            continue
+        elif code <= 0xFFFF:
+            escaped = f"\\u{code:04x}"
+        else:
+            escaped = f"\\U{code:08x}"
+        if start < index:
+            fragments.append(text[start:index])
+        fragments.append(escaped)
+        start = index + 1
+
+    if not fragments:
+        return text
+    fragments.append(text[start:])
+    return "".join(fragments)
+
+
+async def confirm_domain_container(
+    ctx: Context, parent_objects: list[str], description: str
+) -> None:
+    await confirm_text(
+        ctx,
+        "confirm_domain_container",
+        title=format_domain_text(".".join(parent_objects)),
+        data=format_domain_text(description),
+        icon=None,
+    )
+
+
 async def confirm_domain(ctx: Context, domain: dict[str, bytes]) -> None:
     domain_name = (
-        decode_typed_data(domain["name"], "string") if domain.get("name") else None
+        format_domain_text(domain["name"].decode()) if "name" in domain else None
     )
     domain_version = (
-        decode_typed_data(domain["version"], "string")
-        if domain.get("version")
-        else None
+        format_domain_text(domain["version"].decode()) if "version" in domain else None
     )
     chain_id = (
         decode_typed_data(domain["chainId"], "uint256")
@@ -507,9 +560,9 @@ async def confirm_domain(ctx: Context, domain: dict[str, bytes]) -> None:
         else None
     )
     salt = decode_typed_data(domain["salt"], "bytes32") if domain.get("salt") else None
-    from trezor.ui.layouts import confirm_domain
+    from trezor.ui.layouts import confirm_domain as confirm_domain_ui
 
-    await confirm_domain(
+    await confirm_domain_ui(
         ctx,
         **{
             "name": domain_name,
@@ -601,6 +654,11 @@ async def confirm_typed_value(
         description = f"{name} ({type_name}):"
 
     data = decode_typed_data(value, type_name)
+    if parent_objects[0] == "EIP712Domain":
+        title = format_domain_text(title)
+        description = format_domain_text(description)
+        if type_name == "string":
+            data = format_domain_text(data)
 
     if field.data_type in (EthereumDataType.ADDRESS, EthereumDataType.BYTES):
         await confirm_blob(
@@ -641,6 +699,11 @@ async def confirm_typed_value_onekey(
         description = f"{name} ({type_name}):"
 
     data = decode_typed_data(value, type_name)
+    if parent_objects[0] == "EIP712Domain":
+        title = format_domain_text(title)
+        description = format_domain_text(description)
+        if type_name == "string":
+            data = format_domain_text(data)
 
     if field.data_type in (
         EthereumDataTypeOneKey.ADDRESS,

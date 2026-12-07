@@ -2838,28 +2838,24 @@ class EIP712DOMAIN(FullSizeWindow):
             self.content_area, self.title, pos=(0, 40), padding_row=0
         )
         self.container.add_dummy()
-        if kwargs.get("name"):
-            self.item_name = DisplayItem(
-                self.container, "name (string):", kwargs.get("name")
-            )
-        if kwargs.get("version"):
-            self.item_version = DisplayItem(
-                self.container, "version (string):", kwargs.get("version")
-            )
-        if kwargs.get("chainId"):
-            self.item_chain_id = DisplayItem(
-                self.container, "chainId (uint256):", kwargs.get("chainId")
-            )
-        if kwargs.get("verifyingContract"):
-            self.item_vfc = DisplayItem(
+        fields = (
+            ("name (string):", kwargs.get("name")),
+            ("version (string):", kwargs.get("version")),
+            ("chainId (uint256):", kwargs.get("chainId")),
+            ("verifyingContract (address):", kwargs.get("verifyingContract")),
+            ("salt (bytes32):", kwargs.get("salt")),
+        )
+        if all(value is None for _, value in fields):
+            DisplayItem(
                 self.container,
-                "verifyingContract (address):",
-                kwargs.get("verifyingContract"),
+                _(i18n_keys.LIST_KEY__DOMAIN__COLON),
+                _(i18n_keys.LIST_VALUE__NONE),
             )
-        if kwargs.get("salt"):
-            self.item_salt = DisplayItem(
-                self.container, "salt (bytes32):", kwargs.get("salt")
-            )
+        else:
+            for label, value in fields:
+                if value is not None:
+                    item = DisplayItem(self.container, label, value)
+                    item.label.set_recolor(False)
         self.container.add_dummy()
 
 
