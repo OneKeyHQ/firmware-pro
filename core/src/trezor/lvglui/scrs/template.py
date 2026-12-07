@@ -5457,6 +5457,7 @@ class TronAssetFreeze(FullSizeWindow):
         receiver,
         lock,
         primary_color,
+        duration_label=None,
     ):
         super().__init__(
             _(i18n_keys.TITLE__SIGN_STR_TRANSACTION).format("Tron"),
@@ -5508,7 +5509,7 @@ class TronAssetFreeze(FullSizeWindow):
             if duration:
                 self.item_body_duration = DisplayItem(
                     self.group_more,
-                    _(i18n_keys.LIST_KEY__FROZEN_DURATION_COLON),
+                    duration_label or _(i18n_keys.LIST_KEY__FROZEN_DURATION_COLON),
                     duration,
                 )
             if receiver is not None:

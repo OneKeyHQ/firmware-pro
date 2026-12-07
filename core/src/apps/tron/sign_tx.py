@@ -167,6 +167,7 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             contract.delegate_resource_contract.balance,
             contract.delegate_resource_contract.receiver_address,
             contract.delegate_resource_contract.lock,
+            contract.delegate_resource_contract.lock_period,
         )
     elif contract.undelegate_resource_contract:
         await layout.require_confirm_undelegate(
@@ -204,10 +205,10 @@ def validate(msg: TronSignTx):
     if msg.contract is None:
         raise wire.ProcessError("Some of the required fields are missing (contract)")
 
+    # The host message uses uint64; the signed TRON contract uses int64.
+    int64_max = 9_223_372_036_854_775_807
     trigger = msg.contract.trigger_smart_contract
     if trigger:
-        # The host message uses uint64; the signed TRON contract uses int64.
-        int64_max = 9_223_372_036_854_775_807
         call_value = trigger.call_value or 0
         if not 0 <= call_value <= int64_max:
             raise wire.DataError("Invalid TRON contract call value")
@@ -220,3 +221,8 @@ def validate(msg: TronSignTx):
             or bool(amount) != bool(asset_id)
         ):
             raise wire.DataError("Invalid TRC10 amount or asset ID")
+
+    delegate = msg.contract.delegate_resource_contract
+    if delegate and delegate.lock_period:
+        if not delegate.lock or not 0 <= delegate.lock_period <= int64_max:
+            raise wire.DataError("Invalid TRON delegation lock period")

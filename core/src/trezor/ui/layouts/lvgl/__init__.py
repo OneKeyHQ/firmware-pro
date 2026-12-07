@@ -2604,6 +2604,7 @@ async def confirm_tron_delegate(
     balance: str | None = None,
     receiver: str | None = None,
     lock: str | None = None,
+    duration: str | None = None,
 ) -> None:
     from trezor.lvglui.scrs.template import TronAssetFreeze, AlgoCommon
 
@@ -2616,10 +2617,11 @@ async def confirm_tron_delegate(
         sender,
         resource,
         balance,
-        None,
+        duration,
         receiver,
         lock,
         ctx.primary_color,
+        duration_label=_(i18n_keys.LIST_KEY__LOCK_PERIOD_COLON),
     )
     await raise_if_cancelled(
         interact(ctx, screen, "confirm_tron_delegate", ButtonRequestType.ProtectCall)

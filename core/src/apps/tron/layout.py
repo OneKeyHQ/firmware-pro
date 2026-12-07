@@ -227,6 +227,7 @@ def require_confirm_delegate(
     balance: int | None = None,
     receiver_address: str | None = None,
     lock: bool | None = None,
+    lock_period: int | None = None,
 ) -> Awaitable[None]:
     from trezor.ui.layouts.lvgl import confirm_tron_delegate
 
@@ -244,7 +245,16 @@ def require_confirm_delegate(
         format_amount_trx(balance, None) if balance is not None else None,
         receiver_address,
         str(lock) if lock is not None else None,
+        _format_lock_period(lock, lock_period),
     )
+
+
+def _format_lock_period(lock: bool | None, lock_period: int | None) -> str | None:
+    if not lock:
+        return None
+    if lock_period:
+        return _(i18n_keys.LIST_VALUE__STR_BLOCKS).format(lock_period)
+    return _(i18n_keys.LIST_VALUE__NETWORK_DEFAULT)
 
 
 def require_confirm_undelegate(
