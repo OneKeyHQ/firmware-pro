@@ -1032,15 +1032,16 @@ async def confirm_properties(
     br_code: ButtonRequestType = ButtonRequestType.ConfirmOutput,
     warning_banner_text: str | None = None,
 ) -> None:
-    para = []
+    para: list[tuple[str | None, str]] = []
     from trezor.lvglui.scrs.template import ConfirmProperties
 
     for key, val in props:
-        if key and val:
-            if isinstance(val, str):
-                para.append((key, val))
-            elif isinstance(val, bytes):
-                para.append((key, hexlify(val).decode()))
+        if isinstance(val, bytes):
+            val = hexlify(val).decode()
+        if val:
+            para.append((key, val))
+        elif key:
+            para.append((None, key))
     screen = ConfirmProperties(title, para, ctx.primary_color, warning_banner_text)
     await raise_if_cancelled(interact(ctx, screen, br_type, br_code))
 

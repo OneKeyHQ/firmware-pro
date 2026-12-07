@@ -2737,7 +2737,7 @@ class ConfirmProperties(FullSizeWindow):
     def __init__(
         self,
         title: str,
-        properties: list[tuple[str, str]],
+        properties: list[tuple[str | None, str]],
         primary_color,
         warning_banner_text: str | None = None,
     ):
@@ -2763,7 +2763,7 @@ class ConfirmProperties(FullSizeWindow):
         )
         self.container.add_dummy()
         for key, value in properties:
-            self.item = DisplayItem(self.container, f"{key.upper()}", value)
+            self.item = DisplayItem(self.container, key.upper() if key else None, value)
         self.container.add_dummy()
 
 
