@@ -105,7 +105,9 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
 
             if token is tokens.UNKNOWN_TOKEN:
                 # unknown token, confirm contract address
-                await layout.require_confirm_unknown_token(ctx, trigger.contract_address)
+                await layout.require_confirm_unknown_token(
+                    ctx, trigger.contract_address
+                )
 
             await layout.require_confirm_tx(
                 ctx,
@@ -202,12 +204,31 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
 
 
 def validate(msg: TronSignTx):
-    if msg.contract is None:
+    contract = msg.contract
+    if contract is None:
         raise wire.ProcessError("Some of the required fields are missing (contract)")
+
+    # Both confirmation and serialization must use the same contract variant.
+    variants = (
+        contract.transfer_contract,
+        contract.vote_witness_contract,
+        contract.freeze_balance_contract,
+        contract.unfreeze_balance_contract,
+        contract.withdraw_balance_contract,
+        contract.trigger_smart_contract,
+        contract.freeze_balance_v2_contract,
+        contract.unfreeze_balance_v2_contract,
+        contract.withdraw_expire_unfreeze_contract,
+        contract.delegate_resource_contract,
+        contract.undelegate_resource_contract,
+        contract.cancel_all_unfreeze_v2_contract,
+    )
+    if sum(variant is not None for variant in variants) != 1:
+        raise wire.DataError("Expected exactly one TRON contract type")
 
     # The host message uses uint64; the signed TRON contract uses int64.
     int64_max = 9_223_372_036_854_775_807
-    trigger = msg.contract.trigger_smart_contract
+    trigger = contract.trigger_smart_contract
     if trigger:
         call_value = trigger.call_value or 0
         if not 0 <= call_value <= int64_max:
@@ -222,7 +243,7 @@ def validate(msg: TronSignTx):
         ):
             raise wire.DataError("Invalid TRC10 amount or asset ID")
 
-    delegate = msg.contract.delegate_resource_contract
+    delegate = contract.delegate_resource_contract
     if delegate and delegate.lock_period:
         if not delegate.lock or not 0 <= delegate.lock_period <= int64_max:
             raise wire.DataError("Invalid TRON delegation lock period")
