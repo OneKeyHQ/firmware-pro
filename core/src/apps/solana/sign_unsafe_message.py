@@ -55,11 +55,8 @@ async def sign_unsafe_message(
 def sanitize_message(message: bytes) -> None:
     validate_message(message)
     try:
-        _ = Message.deserialize(message)
-        raise wire.DataError("Valid transaction message format is not allowed")
-    except BaseException as e:
-        if __debug__:
-            import sys
-
-            sys.print_exception(e)  # type: ignore["print_exception" is not a known member of module]
+        Message.deserialize(message)
+    except (EOFError, ValueError):
         return
+
+    raise wire.DataError("Valid transaction message format is not allowed")
