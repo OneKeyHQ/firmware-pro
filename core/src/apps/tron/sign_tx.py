@@ -63,19 +63,28 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             contract.transfer_contract.amount,
         )
     elif contract.trigger_smart_contract:
+        trigger = contract.trigger_smart_contract
         # check if TRC20 transfer/approval
-        data = contract.trigger_smart_contract.data
+        data = trigger.data
         action = None
 
         if data is None:
             raise wire.DataError("Invalid Tron contract call data")
 
-        if contract.trigger_smart_contract.call_value:
+        if trigger.call_value:
             await layout.require_confirm_tx(
                 ctx,
                 owner_address,
-                contract.trigger_smart_contract.contract_address,
-                contract.trigger_smart_contract.call_value,
+                trigger.contract_address,
+                trigger.call_value,
+            )
+        if trigger.call_token_value:
+            await layout.require_confirm_trc10(
+                ctx,
+                owner_address,
+                trigger.contract_address,
+                trigger.asset_id,
+                trigger.call_token_value,
             )
 
         if (
@@ -90,17 +99,13 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             action = "Approve"
 
         if action == "Transfer":
-            token = tokens.token_by_address(
-                contract.trigger_smart_contract.contract_address
-            )
+            token = tokens.token_by_address(trigger.contract_address)
             recipient = address_base58(b"\x41" + data[16:36])
             value = int.from_bytes(data[36:68], "big")
 
             if token is tokens.UNKNOWN_TOKEN:
                 # unknown token, confirm contract address
-                await layout.require_confirm_unknown_token(
-                    ctx, contract.trigger_smart_contract.contract_address
-                )
+                await layout.require_confirm_unknown_token(ctx, trigger.contract_address)
 
             await layout.require_confirm_tx(
                 ctx,
@@ -196,5 +201,22 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
 
 
 def validate(msg: TronSignTx):
-    if None in (msg.contract,):
+    if msg.contract is None:
         raise wire.ProcessError("Some of the required fields are missing (contract)")
+
+    trigger = msg.contract.trigger_smart_contract
+    if trigger:
+        # The host message uses uint64; the signed TRON contract uses int64.
+        int64_max = 9_223_372_036_854_775_807
+        call_value = trigger.call_value or 0
+        if not 0 <= call_value <= int64_max:
+            raise wire.DataError("Invalid TRON contract call value")
+
+        amount = trigger.call_token_value or 0
+        asset_id = trigger.asset_id or 0
+        if (
+            not 0 <= amount <= int64_max
+            or not 0 <= asset_id <= int64_max
+            or bool(amount) != bool(asset_id)
+        ):
+            raise wire.DataError("Invalid TRC10 amount or asset ID")

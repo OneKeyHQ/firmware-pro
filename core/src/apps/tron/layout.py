@@ -55,6 +55,29 @@ def check_provider(ctx: Context, to: str) -> bool:
     return bool(provider)
 
 
+async def require_confirm_trc10(
+    ctx: Context,
+    from_address: str,
+    contract_address: str,
+    asset_id: int,
+    amount: int,
+) -> None:
+    from trezor.ui.layouts import confirm_properties
+
+    await confirm_properties(
+        ctx,
+        "tron_trc10",
+        "TRC10",
+        (
+            (_(i18n_keys.LIST_KEY__FROM__COLON), from_address),
+            (_(i18n_keys.LIST_KEY__CONTRACT__COLON), contract_address),
+            (_(i18n_keys.LIST_KEY__ASSET_ID__COLON), str(asset_id)),
+            (_(i18n_keys.LIST_KEY__AMOUNT_BASE_UNITS_COLON), str(amount)),
+        ),
+        br_code=ButtonRequestType.SignTx,
+    )
+
+
 async def require_confirm_unknown_token(ctx: Context, contract_address: str) -> None:
     await confirm_address(
         ctx,

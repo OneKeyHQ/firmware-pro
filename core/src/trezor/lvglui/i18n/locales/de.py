@@ -1075,5 +1075,6 @@ translations = [
     "Helligkeit einstellen",
     "Adresse auswählen",
     "Gehe zu Adresse",
+    "Betrag (Basiseinheiten)",
 ]
 # fmt: on

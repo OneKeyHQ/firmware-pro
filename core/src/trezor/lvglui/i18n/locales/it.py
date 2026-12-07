@@ -1075,5 +1075,6 @@ translations = [
     "Imposta luminosità",
     "Seleziona l'indirizzo",
     "Vai all'indirizzo",
+    "Importo (unità di base)",
 ]
 # fmt: on

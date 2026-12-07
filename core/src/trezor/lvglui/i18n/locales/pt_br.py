@@ -1075,5 +1075,6 @@ translations = [
     "Definir Brilho",
     "Selecione o endereço",
     "Ir para o endereço",
+    "Valor (unidades básicas)",
 ]
 # fmt: on

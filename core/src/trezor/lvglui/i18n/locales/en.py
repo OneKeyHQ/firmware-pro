@@ -1075,5 +1075,6 @@ translations = [
     "Set Brightness",
     "Select Address",
     "Go To Address",
+    "Amount (base units)",
 ]
 # fmt: on
