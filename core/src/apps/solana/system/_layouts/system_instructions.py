@@ -180,8 +180,11 @@ class TRANSFER_WITH_SEED_LAYOUT(
     @staticmethod
     def parse(data: bytes) -> "TRANSFER_WITH_SEED_LAYOUT":
         lamports, from_seed_len = struct.unpack("<2Q", data[:16])
-        from_seed = data[16 : 16 + from_seed_len]
-        from_owner = PublicKey(data[16 + from_seed_len :])  # 16+from_seed_len+16 +32
+        owner_offset = 16 + from_seed_len
+        if owner_offset + PublicKey.LENGTH > len(data):
+            raise ValueError("Truncated transfer with seed instruction")
+        from_seed = data[16:owner_offset]
+        from_owner = PublicKey(data[owner_offset:])
         return TRANSFER_WITH_SEED_LAYOUT(
             lamports=lamports,
             from_seed=from_seed.decode("utf-8"),

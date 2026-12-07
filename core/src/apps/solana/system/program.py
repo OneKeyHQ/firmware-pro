@@ -316,28 +316,71 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             ],
         )
     elif instruction_type == InstructionType.ADVANCE_NONCE_ACCOUNT:
+        if len(accounts) < 3:
+            raise wire.DataError("Invalid advance nonce accounts")
         _params = AdvanceNonceParams(
-            nonce_pubkey=accounts[0], authorized_pubkey=accounts[1]
+            nonce_pubkey=accounts[0], authorized_pubkey=accounts[2]
+        )
+        await _confirm_properties(
+            ctx,
+            "Advance nonce",
+            [
+                ("Nonce account:", str(_params.nonce_pubkey)),
+                ("Authority:", str(_params.authorized_pubkey)),
+            ],
         )
     elif instruction_type == InstructionType.WITHDRAW_NONCE_ACCOUNT:
+        if len(accounts) < 5:
+            raise wire.DataError("Invalid withdraw nonce accounts")
         parsed_data = WITHDRAW_NONCE_ACCOUNT_LAYOUT.parse(data)
         _params = WithdrawNonceParams(
             nonce_pubkey=accounts[0],
-            authorized_pubkey=accounts[1],
-            to_pubkey=accounts[2],
+            authorized_pubkey=accounts[4],
+            to_pubkey=accounts[1],
             lamports=parsed_data.lamports,
         )
+        await _confirm_properties(
+            ctx,
+            "Withdraw from nonce account",
+            [
+                ("Nonce account:", str(_params.nonce_pubkey)),
+                ("Recipient:", str(_params.to_pubkey)),
+                ("Authority:", str(_params.authorized_pubkey)),
+                ("Amount:", format_amount(_params.lamports, 9) + " SOL"),
+            ],
+        )
     elif instruction_type == InstructionType.INITIALIZE_NONCE_ACCOUNT:
+        if len(accounts) < 3 or len(data) < PublicKey.LENGTH:
+            raise wire.DataError("Invalid initialize nonce instruction")
         parsed_data = INITIALIZE_NONCE_ACCOUNT_LAYOUT.parse(data)
         _params = InitializeNonceParams(
             nonce_pubkey=accounts[0], authorized_pubkey=parsed_data.authorized
         )
+        await _confirm_properties(
+            ctx,
+            "Initialize nonce account",
+            [
+                ("Nonce account:", str(_params.nonce_pubkey)),
+                ("Authority:", str(_params.authorized_pubkey)),
+            ],
+        )
     elif instruction_type == InstructionType.AUTHORIZE_NONCE_ACCOUNT:
+        if len(accounts) < 2 or len(data) < PublicKey.LENGTH:
+            raise wire.DataError("Invalid authorize nonce instruction")
         parsed_data = AUTHORIZE_NONCE_ACCOUNT_LAYOUT.parse(data)
         _params = AuthorizeNonceParams(
             nonce_pubkey=accounts[0],
             authorized_pubkey=accounts[1],
             new_authorized_pubkey=parsed_data.authorized,
+        )
+        await _confirm_properties(
+            ctx,
+            "Change nonce authority",
+            [
+                ("Nonce account:", str(_params.nonce_pubkey)),
+                ("Current authority:", str(_params.authorized_pubkey)),
+                ("New authority:", str(_params.new_authorized_pubkey)),
+            ],
         )
     elif instruction_type == InstructionType.ALLOCATE:
         parsed_data = ALLOCATE_LAYOUT.parse(data)
@@ -389,14 +432,31 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             ],
         )
     elif instruction_type == InstructionType.TRANSFER_WITH_SEED:
-        parsed_data = TRANSFER_WITH_SEED_LAYOUT.parse(data)
-        _params = TransferWithSeedParams(  # noqa: F841
+        if len(accounts) < 3:
+            raise wire.DataError("Invalid transfer with seed accounts")
+        try:
+            parsed_data = TRANSFER_WITH_SEED_LAYOUT.parse(data)
+        except ValueError:
+            raise wire.DataError("Invalid transfer with seed instruction")
+        _params = TransferWithSeedParams(
             from_pubkey=accounts[0],
             from_base=accounts[1],
             to_pubkey=accounts[2],
             lamports=parsed_data.lamports,
             from_seed=parsed_data.from_seed,
             from_owner=parsed_data.from_owner,
+        )
+        await _confirm_properties(
+            ctx,
+            "Transfer with seed",
+            [
+                ("Source:", str(_params.from_pubkey)),
+                ("Recipient:", str(_params.to_pubkey)),
+                ("Base:", str(_params.from_base)),
+                ("Seed (hex):", "0x" + hexlify(_params.from_seed.encode()).decode()),
+                ("Owner program:", str(_params.from_owner)),
+                ("Amount:", format_amount(_params.lamports, 9) + " SOL"),
+            ],
         )
     else:
 
