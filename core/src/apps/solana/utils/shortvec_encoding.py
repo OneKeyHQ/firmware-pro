@@ -1,21 +1,24 @@
 """Library for ShortVec encoding."""
-from typing import Tuple
+from trezor.utils import BufferReader
 
 
-def decode_length(raw_bytes: bytes) -> Tuple[int, int]:
-    """Return the decoded length and how many bytes it consumed."""
-    length = size = 0
-    while size < len(raw_bytes):
-        elem = raw_bytes[size]
-        length |= (elem & 0x7F) << (size * 7)
-        size += 1
-        if (elem & 0x80) == 0:
-            break
-    return length, size
+def read_length(reader: BufferReader) -> int:
+    """Read one canonical compact-u16 length, consuming at most three bytes."""
+    length = 0
+    for index in range(3):
+        byte = reader.get()
+        if (index == 2 and byte > 3) or (index != 0 and byte == 0):
+            raise ValueError("Invalid compact-u16 length")
+        length |= (byte & 0x7F) << (7 * index)
+        if not byte & 0x80:
+            return length
+    raise ValueError("Invalid compact-u16 length")
 
 
 def encode_length(value: int) -> bytes:
     """Return the serialized length in compact-u16 format."""
+    if value < 0 or value > 0xFFFF:
+        raise ValueError("Invalid compact-u16 length")
     elems, rem_len = [], value
     while True:
         elem = rem_len & 0x7F
