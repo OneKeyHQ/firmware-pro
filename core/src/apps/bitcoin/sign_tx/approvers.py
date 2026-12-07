@@ -437,6 +437,16 @@ class CoinJoinApprover(Approver):
         super().add_change_output(txo, script_pubkey)
         self.our_weight.add_output(script_pubkey)
 
+    async def add_external_output(
+        self,
+        txo: TxOutput,
+        script_pubkey: bytes,
+        orig_txo: TxOutput | None = None,
+    ) -> None:
+        if txo.address_n:
+            raise wire.ProcessError("Unauthorized output path")
+        await super().add_external_output(txo, script_pubkey, orig_txo)
+
     async def approve_orig_txids(
         self, tx_info: TxInfo, orig_txs: list[OriginalTxInfo]
     ) -> None:

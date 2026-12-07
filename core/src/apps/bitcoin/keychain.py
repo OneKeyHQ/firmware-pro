@@ -98,6 +98,7 @@ def validate_path_against_script_type(
     address_n: Bip32Path | None = None,
     script_type: InputScriptType | None = None,
     multisig: bool = False,
+    allow_bitcoin_paths: bool = False,
 ) -> bool:
     patterns = []
 
@@ -157,8 +158,20 @@ def validate_path_against_script_type(
         patterns.append(PATTERN_BIP86)
         patterns.append(PATTERN_SLIP25_TAPROOT)
 
-    return any(
+    if any(
         PathSchema.parse(pattern, coin.slip44).match(address_n) for pattern in patterns
+    ):
+        return True
+
+    # Change can use the same legacy Bitcoin account as its fork-ID inputs.
+    return (
+        allow_bitcoin_paths
+        and coin.fork_id is not None
+        and coin.slip44 != SLIP44_TESTNET
+        and any(
+            PathSchema.parse(pattern, SLIP44_BITCOIN).match(address_n)
+            for pattern in patterns
+        )
     )
 
 

@@ -7,11 +7,8 @@ from trezor.utils import HashWriter
 
 from .. import common, multisig, writers
 from ..common import BIP32_WALLET_DEPTH, input_is_external
-from .matchcheck import (
-    MultisigFingerprintChecker,
-    ScriptTypeChecker,
-    WalletPathChecker,
-)
+from ..keychain import validate_path_against_script_type
+from .matchcheck import MultisigFingerprintChecker, ScriptTypeChecker, WalletPathChecker
 
 if TYPE_CHECKING:
     from typing import Protocol
@@ -65,6 +62,8 @@ _MAX_BIP125_RBF_SEQUENCE = const(0xFFFF_FFFD)
 
 class TxInfoBase:
     def __init__(self, signer: Signer, tx: SignTx | PrevTx) -> None:
+        self.coin = signer.coin
+
         # Checksum of multisig inputs, used to validate change-output.
         self.multisig_fingerprint = MultisigFingerprintChecker()
 
@@ -111,7 +110,10 @@ class TxInfoBase:
         self.script_type.check_input(txi)
 
     def output_is_change(self, txo: TxOutput) -> bool:
-        if txo.script_type not in common.CHANGE_OUTPUT_SCRIPT_TYPES:
+        input_script_type = common.CHANGE_OUTPUT_TO_INPUT_SCRIPT_TYPES.get(
+            txo.script_type
+        )
+        if input_script_type is None:
             return False
         if not self.script_type.output_matches(txo):
             return False
@@ -125,6 +127,13 @@ class TxInfoBase:
             and txo.address_n[-2] <= _BIP32_CHANGE_CHAIN
             and txo.address_n[-1] <= _BIP32_MAX_LAST_ELEMENT
             and txo.amount > 0
+            and validate_path_against_script_type(
+                self.coin,
+                address_n=txo.address_n,
+                script_type=input_script_type,
+                multisig=bool(txo.multisig),
+                allow_bitcoin_paths=True,
+            )
         )
 
     def lock_time_disabled(self) -> bool:
