@@ -211,6 +211,38 @@ def parse_multisig(
     return (True, multisig)
 
 
+async def _verify_change_outputs(
+    psbt: PSBT, outputs: list[TxOutputType], coin_name: str
+) -> None:
+    if not any(txo.address_n for txo in outputs):
+        return
+
+    from apps.bitcoin import addresses, common, scripts
+    from apps.bitcoin.keychain import get_coin_by_name, get_keychain_for_coin
+
+    coin = get_coin_by_name(coin_name)
+    ctx = wire.QR_CONTEXT
+    keychain = await get_keychain_for_coin(ctx, coin)  # type: ignore [QRContext]
+    with keychain:
+        for original, txo in zip(psbt.outputs, outputs):
+            if not txo.address_n:
+                continue
+            if txo.script_type is None:
+                raise wire.DataError("Missing change script type")
+            script_type = common.CHANGE_OUTPUT_TO_INPUT_SCRIPT_TYPES.get(
+                txo.script_type
+            )
+            if script_type is None:
+                raise wire.DataError("Invalid change script type")
+            node = keychain.derive(txo.address_n, force_strict=not txo.multisig)
+            address = addresses.get_address(script_type, coin, node, txo.multisig)
+            if (
+                scripts.output_derive_script(address, coin)
+                != original.get_txout().scriptPubKey
+            ):
+                raise wire.DataError("Change output script mismatch")
+
+
 class SignPsbt:
     def __init__(self, req: CryptoPSBT):
         self.req = req
@@ -472,6 +504,8 @@ class SignPsbt:
 
                 # append to outputs
                 outputs.append(txoutput)
+            coin_name = "Testnet" if is_TESTNET else "Bitcoin"
+            await _verify_change_outputs(psbt, outputs, coin_name)
             self.outputs = outputs
 
             self.signatures: List[bytes | None] = [None] * len(inputs)
@@ -491,7 +525,7 @@ class SignPsbt:
             res = await bitcoin_sign_tx(
                 wire.QR_CONTEXT,
                 SignTx(
-                    coin_name="Bitcoin" if not is_TESTNET else "Testnet",
+                    coin_name=coin_name,
                     inputs_count=len(inputs),
                     outputs_count=len(outputs),
                     version=psbt.tx_version,
