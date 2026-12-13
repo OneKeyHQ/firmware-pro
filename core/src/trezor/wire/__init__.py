@@ -385,9 +385,14 @@ class Context:
 
     async def signal(self):
         await SIGNAL_CHANNEL.take()
-        # if self.iface.iface_num() in (io.SPI_FACE):
         await self.write(failure(loop.TASK_CLOSED))
         SIGNAL_CHANNEL.publish("done")
+        # An asynchronous cancellation is never a successful host acknowledgement.
+        raise _CancellationSent()
+
+
+class _CancellationSent(Exception):
+    """The wire already received the terminal cancellation response."""
 
 
 class UnexpectedMessageError(Exception):
@@ -477,6 +482,8 @@ async def _handle_single_message(
             # results of the handler.
             res_msg = await task
 
+    except _CancellationSent:
+        return None
     except UnexpectedMessageError as exc:
         # Workflow was trying to read a message from the wire, and
         # something unexpected came in.  See Context.read() for
