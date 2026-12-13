@@ -83,6 +83,8 @@ class AMOUNT_LAYOUT(
 ):
     @staticmethod
     def parse(data: bytes) -> "AMOUNT_LAYOUT":
+        if len(data) < 8:
+            raise wire.DataError("Truncated SPL token amount")
         return AMOUNT_LAYOUT(*struct.unpack("<Q", data[0:8]))
 
 
@@ -111,6 +113,8 @@ class SET_AUTHORITY_LAYOUT(
 class AMOUNT2_LAYOUT(namedtuple("AMOUNT2_LAYOUT", ["amount", "decimals"])):
     @staticmethod
     def parse(data: bytes) -> "AMOUNT2_LAYOUT":
+        if len(data) < 9:
+            raise wire.DataError("Truncated SPL token amount")
         return AMOUNT2_LAYOUT(*struct.unpack("<QB", data[0:9]))
 
 
