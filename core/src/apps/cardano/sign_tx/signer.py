@@ -8,7 +8,7 @@ from trezor.enums import (
     CardanoTxWitnessType,
 )
 from trezor.messages import CardanoTxItemAck, CardanoTxOutput
-from trezor.ui.layouts.lvgl import confirm_final
+from trezor.ui.layouts.lvgl import confirm_signing, show_transaction_signed
 from trezor.wire import DataError, ProcessError
 
 from apps.common import safety_checks
@@ -137,6 +137,8 @@ class Signer:
         await self.ctx.call(
             messages.CardanoTxBodyHash(tx_hash=tx_hash), messages.CardanoTxHostAck
         )
+        if self.msg.witness_requests_count:
+            await show_transaction_signed()
 
     # signing request
 
@@ -1132,7 +1134,7 @@ class Signer:
             path = witness_request.path
             await self._show_witness_request(path)
             if not confirmed:
-                await confirm_final(self.ctx, "Cardano")
+                await confirm_signing(self.ctx, "Cardano")
                 confirmed = True
             if seed.is_byron_path(path):
                 response = self._get_byron_witness(path, tx_hash)
