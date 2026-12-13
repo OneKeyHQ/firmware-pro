@@ -2,7 +2,8 @@ from typing import TYPE_CHECKING
 
 from trezor import wire
 from trezor.crypto import base58
-from trezor.enums import AmountUnit, OutputScriptType
+from trezor.crypto.curve import bip340
+from trezor.enums import AmountUnit, InputScriptType, OutputScriptType
 from trezor.lvglui.scrs import lv
 from trezor.messages import SignedPsbt, SignTx, TxInput, TxOutput
 
@@ -12,13 +13,14 @@ from apps.ur_registry.chains.bitcoin.psbt.script import is_witness
 from apps.ur_registry.chains.bitcoin.psbt.serialize import ser_string
 
 from .common import (
+    BIP32_MAX_LAST_ELEMENT,
     SigHashType,
     bip340_sign,
     bip340_sign_internal,
     encode_bech32_address,
     tagged_hashwriter,
 )
-from .keychain import with_keychain
+from .keychain import validate_path_against_script_type, with_keychain
 from .sign_tx import layout
 from .sign_tx.sig_hasher import BitcoinSigHasher
 
@@ -52,7 +54,7 @@ async def sign_taproot(
     total_out = 0
     change_out = 0
     master_fp = keychain.root_fingerprint().to_bytes(4, "big")
-    found_ours = False
+    account: list[int] | None = None
     contains_script_path_spending = False
     for i, input in enumerate(psbt.inputs):
         if input.prev_txid is None:
@@ -67,8 +69,6 @@ async def sign_taproot(
             raise wire.DataError("Non-witness UTXO is not allowed")
         if input.witness_utxo is None:
             raise wire.DataError("Missing required witness UTXO")
-        if list(input.tap_bip32_paths.items()):
-            found_ours = True
 
         scriptPub = input.witness_utxo.scriptPubKey
         amount = input.witness_utxo.nValue
@@ -88,6 +88,10 @@ async def sign_taproot(
             intend_key = node.public_key()[1:]
             if intend_key != key:
                 raise wire.DataError("Invalid key")
+            if account is None:
+                account = origin.path[:-2]
+            elif account != origin.path[:-2]:
+                account = []  # Mixed accounts: show every output.
             if not input.tap_scripts:
                 if key != input.tap_internal_key:
                     raise wire.DataError("Invalid internal key")
@@ -107,7 +111,7 @@ async def sign_taproot(
             ),
             script_pubkey=scriptPub,
         )
-    if not found_ours:
+    if account is None:
         raise wire.DataError("Invalid PSBT, no tap_bip32_paths present")
     ctx.primary_color, ctx.icon_path = (
         lv.color_hex(coin.primary_color),
@@ -142,29 +146,37 @@ async def sign_taproot(
         else:
             raise Exception("Invalid output type")
 
-        if not wit or (wit and ver == 0):
-            for _, keypath in output.hd_keypaths.items():
-                if keypath.fingerprint != master_fp:
-                    if __debug__:
-                        print(
-                            f"Key fingerprint {keypath.fingerprint} does not match master key {master_fp}"
-                        )
-                    else:
-                        raise wire.DataError(
-                            "Master fingerprint does not match master key"
-                        )
-                change_out += out.nValue
-                is_change_out = True
-        elif wit and ver == 1:
-            for key, (_, origin) in output.tap_bip32_paths.items():
-                if not (
-                    key == output.tap_internal_key and origin.fingerprint == master_fp
-                ):
-                    raise wire.DataError(
-                        "Invalid parameters, only key path change is allowed"
+        # Only hide single-key Taproot change proven by the device. Show
+        # other scripts and ambiguous wallet metadata as external payments.
+        if (
+            wit
+            and ver == 1
+            and len(prog) == 32
+            and out.nValue > 0
+            and account
+            and not output.hd_keypaths
+            and not output.tap_tree
+            and len(output.tap_bip32_paths) == 1
+        ):
+            for key, (leaves, origin) in output.tap_bip32_paths.items():
+                if (
+                    not leaves
+                    and key == output.tap_internal_key
+                    and origin.fingerprint == master_fp
+                    and origin.path[:-2] == account
+                    and origin.path[-1] <= BIP32_MAX_LAST_ELEMENT
+                    and validate_path_against_script_type(
+                        coin,
+                        address_n=origin.path,
+                        script_type=InputScriptType.SPENDTAPROOT,
                     )
-                change_out += out.nValue
-                is_change_out = True
+                ):
+                    derived = keychain.derive(origin.path).public_key()[1:]
+                    is_change_out = key == derived and prog == bip340.tweak_public_key(
+                        derived
+                    )
+        if is_change_out:
+            change_out += out.nValue
         sig_hasher.add_output(
             txo=TxOutput(
                 amount=out.nValue,
