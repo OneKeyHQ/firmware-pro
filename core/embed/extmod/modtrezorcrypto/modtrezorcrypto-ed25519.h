@@ -91,7 +91,11 @@ STATIC mp_obj_t mod_trezorcrypto_ed25519_sign(size_t n_args,
     // if hash_func == 'keccak':
     if (memcmp(hash_func.buf, "keccak", sizeof("keccak")) == 0) {
 #if USE_THD89
-      se_ed25519_sign_keccak(msg.buf, msg.len, (uint8_t *)sig.buf);
+      if (msg.len > UINT16_MAX ||
+          se_ed25519_sign_keccak(msg.buf, msg.len, (uint8_t *)sig.buf) != 0) {
+        vstr_clear(&sig);
+        mp_raise_ValueError("Signing failed");
+      }
 #else
       ed25519_sign_keccak(msg.buf, msg.len, *(const ed25519_secret_key *)sk.buf,
                           *(ed25519_signature *)sig.buf);
@@ -102,7 +106,11 @@ STATIC mp_obj_t mod_trezorcrypto_ed25519_sign(size_t n_args,
     }
   } else {
 #if USE_THD89
-    se_ed25519_sign(msg.buf, msg.len, (uint8_t *)sig.buf);
+    if (msg.len > UINT16_MAX ||
+        se_ed25519_sign(msg.buf, msg.len, (uint8_t *)sig.buf) != 0) {
+      vstr_clear(&sig);
+      mp_raise_ValueError("Signing failed");
+    }
 #else
     ed25519_sign(msg.buf, msg.len, *(const ed25519_secret_key *)sk.buf,
                  *(ed25519_signature *)sig.buf);
@@ -141,7 +149,11 @@ STATIC mp_obj_t mod_trezorcrypto_ed25519_sign_ext(mp_obj_t secret_key,
   vstr_t sig = {0};
   vstr_init_len(&sig, sizeof(ed25519_signature));
 #if USE_THD89
-  se_ed25519_sign_ext(msg.buf, msg.len, (uint8_t *)sig.buf);
+  if (msg.len > UINT16_MAX ||
+      se_ed25519_sign_ext(msg.buf, msg.len, (uint8_t *)sig.buf) != 0) {
+    vstr_clear(&sig);
+    mp_raise_ValueError("Signing failed");
+  }
 #else
   ed25519_sign_ext(msg.buf, msg.len, *(const ed25519_secret_key *)sk.buf,
                    *(const ed25519_secret_key *)skext.buf,

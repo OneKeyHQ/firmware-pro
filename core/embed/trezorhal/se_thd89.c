@@ -2285,77 +2285,38 @@ static int _se_ed25519_send_msg(uint8_t ins, uint8_t type, const uint8_t *msg,
   return 0;
 }
 
-static int _se_ed25519_sign_digest(uint8_t type, uint8_t *sig) {
-  uint16_t resp_len = 64;
-  if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x08, &type, 1, sig, &resp_len)) {
+static int se_ed25519_sign_message(const uint8_t *msg, uint16_t msg_len,
+                                   uint8_t type, uint8_t mode, uint8_t *sig) {
+  uint8_t resp[64];
+  uint16_t resp_len = sizeof(resp);
+  if (msg_len > SE_DATA_MAX_LEN) {
+    if (_se_ed25519_send_msg(SE_INS_HASHR, type, msg, msg_len) != 0 ||
+        _se_ed25519_send_msg(SE_INS_HASHRAM, type, msg, msg_len) != 0) {
+      return -1;
+    }
+    mode = 0x08;
+    msg = &type;
+    msg_len = 1;
+  }
+  if (se_transmit_mac(SE_INS_SIGN, 0x00, mode, (uint8_t *)msg, msg_len, resp,
+                      &resp_len) != sectrue ||
+      resp_len != sizeof(resp)) {
     return -1;
   }
-  return 0;
-}
-
-static int se_ed25519_sign_digest(const uint8_t *msg, uint16_t msg_len,
-                                  uint8_t type, uint8_t *sig) {
-  if (_se_ed25519_send_msg(SE_INS_HASHR, type, msg, msg_len) != 0) {
-    return -1;
-  }
-  if (_se_ed25519_send_msg(SE_INS_HASHRAM, type, msg, msg_len) != 0) {
-    return -1;
-  }
-  if (!_se_ed25519_sign_digest(type, sig)) {
-    return -1;
-  }
+  memcpy(sig, resp, sizeof(resp));
   return 0;
 }
 
 int se_ed25519_sign(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_DEFAULT, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x02, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_DEFAULT, 0x02, sig);
 }
 
 int se_ed25519_sign_ext(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_EXT, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x03, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_EXT, 0x03, sig);
 }
 
 int se_ed25519_sign_keccak(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_KECCAK, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x04, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_KECCAK, 0x04, sig);
 }
 
 secbool se_get_session_seed_state(uint8_t *state) {
