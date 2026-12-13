@@ -1565,6 +1565,7 @@ async def confirm_sol_token_transfer(
     from_ata_addr: str,
     to_ata_addr: str,
     source_owner: str,
+    fee_payer: str,
     destination_owner: str | None = None,
     token_mint: str | None = None,
 ):
@@ -1596,6 +1597,7 @@ async def confirm_sol_token_transfer(
             to_ata_addr,
             source_owner,
             destination_owner,
+            fee_payer,
             primary_color=ctx.primary_color,
             icon_path=ctx.icon_path,
             token_mint=token_mint,
