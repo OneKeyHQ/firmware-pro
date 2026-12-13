@@ -1618,49 +1618,28 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
 
 int process_msg_EmmcFixPermission(uint8_t iface_num, uint32_t msg_size, uint8_t* buf)
 {
-    // fix onekey data and user data
-    ExecuteCheck_MSGS_ADV(emmc_fs_mount(true, true), true, {
-#if PRODUCTION
+    // Keep volumes already in use by the bootloader mounted across this command.
+    bool mount_onekey = !emmc_wrapper_status.is_mounted_onekey_data;
+    bool mount_user = !emmc_wrapper_status.is_mounted_user_data;
+    const char* failed = NULL;
+    if ( !emmc_fs_mount(mount_onekey, mount_user) )
+        failed = "emmc_fs_mount";
+    else if ( !emmc_fs_fix_permission(true, true) )
+        failed = "emmc_fs_fix_permission";
+
+    // FatFs may register a volume even if its immediate mount failed.
+    if ( mount_onekey && !emmc_fs_unmount(true, false) )
+        failed = "emmc_fs_unmount";
+    if ( mount_user && !emmc_fs_unmount(false, true) )
+        failed = "emmc_fs_unmount";
+
+    if ( failed )
+    {
         send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
+            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, failed
         );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
         return -1;
-    });
-    ExecuteCheck_MSGS_ADV(emmc_fs_fix_permission(true, true), true, {
-#if PRODUCTION
-        send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
-        );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
-        return -1;
-    });
-    ExecuteCheck_MSGS_ADV(emmc_fs_unmount(true, true), true, {
-#if PRODUCTION
-        send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
-        );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
-        return -1;
-    });
+    }
 
     send_success_nocheck(iface_num, "Succeed");
     return 0;
