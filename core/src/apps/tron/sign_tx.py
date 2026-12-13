@@ -3,7 +3,7 @@ from trezor.crypto.curve import secp256k1
 from trezor.crypto.hashlib import sha256
 from trezor.lvglui.scrs import lv
 from trezor.messages import TronSignedTx, TronSignTx
-from trezor.ui.layouts import confirm_final
+from trezor.ui.layouts import confirm_signing, show_transaction_signed
 
 from apps.common import paths
 from apps.common.keychain import Keychain, auto_keychain
@@ -44,6 +44,7 @@ async def sign_tx(
     signature = secp256k1.sign(seckey, data_hash, False)
 
     signature = signature[1:65] + bytes([(~signature[0] & 0x01) + 27])
+    await show_transaction_signed()
     return TronSignedTx(signature=signature, serialized_tx=raw_data)
 
 
@@ -200,7 +201,7 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
     if transaction.data and not skip_view_data:
         await layout.require_confirm_data(ctx, transaction.data, len(transaction.data))
 
-    await confirm_final(ctx, "TRON")
+    await confirm_signing(ctx, "TRON")
 
 
 def validate(msg: TronSignTx):
