@@ -1579,7 +1579,7 @@ async def confirm_sol_token_transfer(
             (_(i18n_keys.LIST_KEY__TO_TOKEN_ACCOUNT__COLON), to_ata_addr),
         )
     if token_mint:
-        additional_group_items = ((_(i18n_keys.TOKEN_ADDRESS), token_mint),)
+        additional_group_items += ((_(i18n_keys.TOKEN_ADDRESS), token_mint),)
     if await should_show_details(
         ctx,
         destination_owner,

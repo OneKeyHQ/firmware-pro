@@ -1,5 +1,6 @@
 # Instruction Params
 from collections import namedtuple
+from typing import TYPE_CHECKING
 
 from trezor import wire
 from trezor.strings import format_amount
@@ -15,6 +16,9 @@ from ._layouts.token_instructions import (
     TOKEN_INSTRUCTIONS_LAYOUT,
     InstructionType,
 )
+
+if TYPE_CHECKING:
+    from trezor.messages import SolanaTxATADetails
 
 
 class AuthorityType:
@@ -323,6 +327,7 @@ async def parse(
     accounts: list[PublicKey],
     data: bytes,
     fee_payer: PublicKey,
+    ata_details: list[SolanaTxATADetails] | None = None,
 ) -> None:
     spl_token_instruction_layout = TOKEN_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = spl_token_instruction_layout.instruction_type
@@ -578,12 +583,12 @@ async def parse(
         from ..constents import SPL_TOKEN_PROGRAM_ID
 
         owner_address = None
-        if ctx.extra is not None:
+        if ata_details is not None:
             owner_address = try_get_token_account_owner_address(
                 params.dest.get(),
                 SPL_TOKEN_PROGRAM_ID.get(),
                 params.mint.get(),
-                ctx.extra,
+                ata_details,
             )
             # if owner_address is None:
             #     raise wire.DataError("Invalid ata params")
