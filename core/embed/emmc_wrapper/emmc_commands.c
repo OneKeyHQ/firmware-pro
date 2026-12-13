@@ -101,16 +101,18 @@ static bool inline packet_process(
     {
         size_t process_size =
             (msg_len < (buff_len - MSG_HEADER_LEN_FIRST)) ? msg_len : (buff_len - MSG_HEADER_LEN_FIRST);
-        memcpy(desc_buff, src_buff + MSG_HEADER_LEN_FIRST, process_size);
+        // Async reception removes packet headers in place; the ranges overlap.
+        memmove(desc_buff, src_buff + MSG_HEADER_LEN_FIRST, process_size);
         *outside_counter += process_size;
         return true;
     }
     else if ( src_buff[0] == '?' && (*outside_counter != 0) )
     {
-        size_t process_size = (msg_len < (buff_len - MSG_HEADER_LEN_SUBSEQUENT))
-                                ? msg_len
+        size_t remaining = msg_len - *outside_counter;
+        size_t process_size = (remaining < (buff_len - MSG_HEADER_LEN_SUBSEQUENT))
+                                ? remaining
                                 : (buff_len - MSG_HEADER_LEN_SUBSEQUENT);
-        memcpy(desc_buff, src_buff + MSG_HEADER_LEN_SUBSEQUENT, process_size);
+        memmove(desc_buff, src_buff + MSG_HEADER_LEN_SUBSEQUENT, process_size);
         *outside_counter += process_size;
         return true;
     }
@@ -255,41 +257,34 @@ bool recv_msg_async_parse(
     uint8_t iface_num, uint32_t msg_size, uint8_t* buf, const pb_msgdesc_t* fields, void* msg
 )
 {
-    // sanity check
-    if ( msg_size > SDRAM_BOOLOADER_BUFFER_RECV_LEN )
+    // The raw buffer must fit packet headers and the final packet's padding.
+    const size_t first = IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST;
+    const size_t next = IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT;
+    uint32_t remaining = msg_size > first ? 1 + (msg_size - first - 1) / next : 0;
+    if ( remaining >= sizeof(bl_buffer->recv_buff) / IO_PACKET_SIZE )
+    {
+        // Bound the entire discard, even when the sender stops mid-message.
+        uint32_t start = HAL_GetTick();
+        while ( remaining-- )
+        {
+            uint32_t elapsed = HAL_GetTick() - start;
+            if ( elapsed >= IO_TIMEOUT )
+                break;
+            int timeout = IO_TIMEOUT - elapsed;
+            int read = host_channel == CHANNEL_USB
+                         ? usb_webusb_read_blocking(iface_num, buf, IO_PACKET_SIZE, timeout)
+                         : spi_read_blocking(buf, timeout);
+            if ( read != IO_PACKET_SIZE )
+                break;
+        }
+        send_failure_nocheck(iface_num, FailureType_Failure_DataError, "Message too large");
         return false;
+    }
 
-    // new transfer, wipe buffer
+    size_t expected_raw_size = (remaining + 1) * IO_PACKET_SIZE;
     memzero(bl_buffer->recv_buff, SDRAM_BOOLOADER_BUFFER_RECV_LEN);
-
-    // recv buffer count
-    size_t recv_count_raw = 0;
-
-    // process initial packet
-    memcpy(bl_buffer->recv_buff + recv_count_raw, buf, IO_PACKET_SIZE);
-    recv_count_raw += IO_PACKET_SIZE;
-
-    // expacted raw receive size
-    size_t expected_raw_size = 0;
-
-    if ( msg_size > (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST) )
-    {
-        // first packet
-        expected_raw_size += IO_PACKET_SIZE;
-        // mid packetS
-        expected_raw_size += (msg_size - (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST)) /
-                             (IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT) * IO_PACKET_SIZE;
-        // last packet
-        expected_raw_size += ((msg_size - (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST)) %
-                                  (IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT) ==
-                              0)
-                               ? 0
-                               : IO_PACKET_SIZE;
-    }
-    else
-    {
-        expected_raw_size += MSG_HEADER_LEN_FIRST + msg_size;
-    }
+    memcpy(bl_buffer->recv_buff, buf, IO_PACKET_SIZE);
+    size_t recv_count_raw = IO_PACKET_SIZE;
 
     int retry = 0;
     int result = 0;
