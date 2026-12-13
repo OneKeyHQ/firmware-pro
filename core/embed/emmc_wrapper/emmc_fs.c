@@ -540,12 +540,18 @@ bool emmc_fs_file_write(
     // for "touch" file, all three params must be set to NULL and zero
     if ( !(offset == 0 && buff == NULL && target_len == 0 && processed_len == NULL) )
     {
-        // seek
-        ExecuteCheck_OKEMMC_SIMPLE(f_lseek(&fhandle, offset));
-        // write
-        ExecuteCheck_OKEMMC_SIMPLE(f_write(&fhandle, buff, target_len, (UINT*)processed_len));
-        // flush (not needed as f_close should flush the buffer)
-        // ExecuteCheck_OKEMMC_SIMPLE(f_sync(&fhandle));
+        // FatFs always requires a byte counter, even when our caller does not.
+        UINT written = 0;
+        ExecuteCheck_OKEMMC_ADVANCED(f_lseek(&fhandle, offset), EC_res == FR_OK, {
+            f_close(&fhandle);
+            return false;
+        });
+        ExecuteCheck_OKEMMC_ADVANCED(f_write(&fhandle, buff, target_len, &written), EC_res == FR_OK, {
+            f_close(&fhandle);
+            return false;
+        });
+        if ( processed_len )
+            *processed_len = written;
     }
 
     // close

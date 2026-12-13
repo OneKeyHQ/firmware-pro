@@ -1485,23 +1485,28 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
     return 0;
 }
 
+static bool valid_update_path(const char* path, uint32_t len)
+{
+    if ( len == 0 || len > FF_MAX_LFN )
+        return false;
+    for ( uint32_t i = 0; i < len; i++ )
+    {
+        if ( path[i] < 32 || path[i] > 126 )
+            return false;
+    }
+    return true;
+}
+
 int check_firmware_from_file(uint8_t iface_num)
 {
-    char path_buffer[FF_MAX_LFN] = {0};
+    char path_buffer[FF_MAX_LFN + 1];
     uint32_t br = 0;
-    if ( emmc_fs_file_read(UPDATE_INFO_FILE, 0, path_buffer, FF_MAX_LFN, &br) )
-    {
-        for ( uint32_t i = 0; i < br; i++ )
-        {
-            if ( path_buffer[i] < 32 || path_buffer[i] > 126 )
-            {
-                return -1;
-            }
-        }
-        emmc_fs_file_delete(UPDATE_INFO_FILE);
-        return update_firmware_from_file(iface_num, path_buffer, false);
-    }
-    return -1;
+    if ( !emmc_fs_file_read(UPDATE_INFO_FILE, 0, path_buffer, sizeof(path_buffer), &br) )
+        return -1;
+    if ( !emmc_fs_file_delete(UPDATE_INFO_FILE) || !valid_update_path(path_buffer, br) )
+        return -1;
+    path_buffer[br] = '\0';
+    return update_firmware_from_file(iface_num, path_buffer, false);
 }
 
 int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t* buf)
@@ -1515,7 +1520,13 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
 
     if ( ret == 0 )
     {
-
+        uint32_t path_len = strlen(msg_recv.path);
+        if ( !valid_update_path(msg_recv.path, path_len) )
+        {
+            delete_bootloader_update();
+            send_failure(iface_num, FailureType_Failure_DataError, "Invalid update path");
+            return -4;
+        }
         ret = update_firmware_from_file(iface_num, msg_recv.path, true);
         if ( ret != 0 )
         {
@@ -1547,14 +1558,18 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
         }
 
         // reboot to update bootloader
-        ExecuteCheck_MSGS_ADV(
-            emmc_fs_file_write(UPDATE_INFO_FILE, 0, msg_recv.path, strlen(msg_recv.path), NULL, true, false),
-            true,
-            {
-                send_failure(iface_num, FailureType_Failure_ProcessError, "Update file write failed!");
-                return -1;
-            }
-        );
+        uint32_t written = 0;
+        if ( !emmc_fs_file_write(UPDATE_INFO_FILE, 0, msg_recv.path, path_len, &written, true, false) ||
+             written != path_len )
+        {
+            // The boardloader also checks for standalone updates after an error reboot.
+            delete_bootloader_update();
+            emmc_fs_file_delete(UPDATE_INFO_FILE);
+            send_failure_nocheck(iface_num, FailureType_Failure_ProcessError, "Update file write failed!");
+            // Restore both the visible page and its touch handler without rebooting.
+            ui_bootloader_first(NULL);
+            return -4;
+        }
         send_success_nocheck(iface_num, "Firmware install confirmed");
         hal_delay(100);
         restart();
