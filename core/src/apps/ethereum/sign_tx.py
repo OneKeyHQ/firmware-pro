@@ -14,6 +14,7 @@ from . import networks, tokens
 from .helpers import (
     address_from_bytes,
     bytes_from_address,
+    erc1155_transfer_data,
     get_color_and_icon,
     get_display_network_name,
 )
@@ -186,12 +187,9 @@ async def handle_erc_721_or_1155(
         token_id = int.from_bytes(msg.data_initial_chunk[68:100], "big")
 
         value = int.from_bytes(msg.data_initial_chunk[100:132], "big")
-        if int.from_bytes(msg.data_initial_chunk[132:164], "big") != 0xA0:
-            raise wire.DataError("Invalid call data")
-        data_len = int.from_bytes(msg.data_initial_chunk[164:196], "big")
-        data = msg.data_initial_chunk[-data_len:]
-        if not (data_len == 1 and data == b"\x00"):
-            await require_confirm_data(ctx, data, data_len)
+        data = erc1155_transfer_data(msg.data_initial_chunk)
+        if data:
+            await require_confirm_data(ctx, data, len(data))
     elif (
         len(msg.to) in (40, 42)
         and len(msg.value) == 0

@@ -19,6 +19,7 @@ from .. import networks, tokens
 from ..helpers import (
     address_from_bytes,
     bytes_from_address,
+    erc1155_transfer_data,
     get_color_and_icon,
     get_display_network_name,
 )
@@ -297,7 +298,7 @@ async def handle_erc_721_or_1155(
         and len(msg.value) == 0
         and msg.data_length
         in (196, 228)  # assume data is 00 aka the recipient is not a contract
-        and len(msg.data_initial_chunk) in (196, 228)
+        and len(msg.data_initial_chunk) == msg.data_length
         and msg.data_initial_chunk[:16]
         == b"\xf2\x42\x43\x2a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"  # erc1155 f242432a == keccak("safeTransferFrom(address,address,uint256,uint256,bytes)")[:4].hex()
     ):
@@ -306,13 +307,9 @@ async def handle_erc_721_or_1155(
         token_id = int.from_bytes(msg.data_initial_chunk[68:100], "big")
 
         value = int.from_bytes(msg.data_initial_chunk[100:132], "big")
-        if int.from_bytes(msg.data_initial_chunk[132:164], "big") != 0xA0:
-            raise wire.DataError("Invalid call data")
-        data_len = int.from_bytes(msg.data_initial_chunk[164:196], "big")
-        if data_len > 0:
-            data = msg.data_initial_chunk[-data_len:]
-            if not (data_len == 1 and data == b"\x00"):
-                await require_confirm_data(ctx, data, data_len)
+        data = erc1155_transfer_data(msg.data_initial_chunk)
+        if data:
+            await require_confirm_data(ctx, data, len(data))
     elif (
         len(msg.to) in (40, 42)
         and len(msg.value) == 0
@@ -462,6 +459,12 @@ async def handle_safe_tx(
                 and nest_data[:16]
                 == b"\xf2\x42\x43\x2a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
             ):  # erc1155 safeTransferFrom
+                if (
+                    int.from_bytes(data[52:84], "big") != 320
+                    or len(nest_data) != data_len
+                ):
+                    raise wire.DataError("Invalid call data")
+                transfer_data = erc1155_transfer_data(nest_data)
                 addr_from = nest_data[16:36]
                 recipient = nest_data[48:68]
                 token_id = int.from_bytes(nest_data[68:100], "big")
@@ -472,6 +475,8 @@ async def handle_safe_tx(
                     "Token ID": str(token_id),
                     "Amount": str(safe_value),
                 }
+                if transfer_data:
+                    call_data["Data"] = "0x" + hexlify(transfer_data).decode()
                 call_method = "[Transfer]"
             elif (
                 len(nest_data) >= 100

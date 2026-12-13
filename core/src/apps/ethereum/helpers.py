@@ -13,6 +13,18 @@ if TYPE_CHECKING:
 RSKIP60_NETWORKS = (30, 31)
 
 
+def erc1155_transfer_data(calldata: bytes) -> bytes:
+    # The decoded safeTransferFrom form supports at most one ABI data word.
+    offset = int.from_bytes(calldata[132:164], "big")
+    size = int.from_bytes(calldata[164:196], "big")
+    if offset != 160 or size > 32 or len(calldata) != (228 if size else 196):
+        raise wire.DataError("Invalid call data")
+    end = 196 + size
+    if any(calldata[end:]):
+        raise wire.DataError("Invalid call data padding")
+    return calldata[196:end]
+
+
 def address_from_bytes(
     address_bytes: bytes, network: EthereumNetworkInfo = networks.UNKNOWN_NETWORK
 ) -> str:
