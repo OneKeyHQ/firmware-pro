@@ -1478,23 +1478,12 @@ async def confirm_sol_blinding_sign(
     )
 
 
-def _sol_transfer_amount(amount: str) -> tuple[str, bool]:
-    from trezor.strings import strip_amount
-
-    short, striped = strip_amount(amount)
-    if striped and short.startswith("0 "):
-        value, unit = amount.split(" ", 1)
-        if len(value) <= 11:
-            return amount, False
-        if value.rstrip("0") != "0.":
-            return f"<0.000001 {unit}", True
-    return short, striped
-
-
 async def confirm_sol_transfer(
     ctx: wire.GenericContext, from_addr: str, to_addr: str, fee_payer: str, amount: str
 ) -> None:
-    striped_amount, striped = _sol_transfer_amount(amount)
+    from trezor.strings import strip_amount
+
+    striped_amount, striped = strip_amount(amount)
     title = _(i18n_keys.TITLE__SEND_MULTILINE).format(striped_amount)
     if await should_show_details(ctx, to_addr, title):
         from trezor.lvglui.scrs.template import SolTransfer
@@ -1580,7 +1569,9 @@ async def confirm_sol_token_transfer(
     destination_owner: str | None = None,
     token_mint: str | None = None,
 ):
-    striped_amount, striped = _sol_transfer_amount(amount)
+    from trezor.strings import strip_amount
+
+    striped_amount, striped = strip_amount(amount)
     title = _(i18n_keys.TITLE__SEND_MULTILINE).format(striped_amount)
     additional_group_items = ()
     if destination_owner is None:
