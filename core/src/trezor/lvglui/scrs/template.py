@@ -3766,7 +3766,6 @@ class SolTokenTransfer(FullSizeWindow):
         to_ata_addr: str,
         source_owner: str,
         destination_owner: str | None,
-        fee_payer: str,
         primary_color,
         icon_path,
         token_mint: str | None = None,
@@ -3843,7 +3842,7 @@ class SolTokenTransfer(FullSizeWindow):
             self.group_fees, _(i18n_keys.FORM__FEES), "A:/res/group-icon-fees.png"
         )
         self.item_group_body_fee_payer = DisplayItem(
-            self.group_fees, _(i18n_keys.LIST_KEY__FEE_PAYER__COLON), fee_payer
+            self.group_fees, _(i18n_keys.LIST_KEY__FEE_PAYER__COLON), source_owner
         )
         self.group_fees.add_dummy()
 

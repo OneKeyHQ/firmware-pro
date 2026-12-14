@@ -245,9 +245,7 @@ TransferWithSeedParams = namedtuple(
 )
 
 
-async def parse(
-    ctx: wire.Context, accounts: list[PublicKey], data: bytes, fee_payer: PublicKey
-) -> None:
+async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> None:
     system_instruction = SYSTEM_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = system_instruction.instruction_type
     data = system_instruction.args
@@ -291,7 +289,7 @@ async def parse(
             to_pubkey=accounts[1],
             lamports=parsed_data.lamports,
         )
-        await sol_transaction_confirm(ctx, transfer_params, fee_payer)
+        await sol_transaction_confirm(ctx, transfer_params)
 
     elif instruction_type == InstructionType.CREATE_ACCOUNT_WITH_SEED:
         parsed_data = CREATE_ACCOUNT_WITH_SEED_LAYOUT.parse(data)
@@ -472,7 +470,7 @@ async def _confirm_properties(ctx, title, props):
 
 
 async def sol_transaction_confirm(
-    ctx: wire.Context, transfer_params: TransferParams, fee_payer: PublicKey
+    ctx: wire.Context, transfer_params: TransferParams
 ) -> None:
     from trezor.ui.layouts.lvgl import confirm_sol_transfer
     from ..utils.helpers import sol_format_amount
@@ -482,5 +480,5 @@ async def sol_transaction_confirm(
         from_addr=str(transfer_params.from_pubkey),
         to_addr=str(transfer_params.to_pubkey),
         amount=sol_format_amount(transfer_params.lamports),
-        fee_payer=str(fee_payer),
+        fee_payer=str(transfer_params.from_pubkey),
     )

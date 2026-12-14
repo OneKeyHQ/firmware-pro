@@ -318,12 +318,7 @@ Burn2Params = namedtuple(
 SyncNativeParams = namedtuple("SyncNativeParams", ["account"])
 
 
-async def parse(
-    ctx: wire.Context,
-    accounts: list[PublicKey],
-    data: bytes,
-    fee_payer: PublicKey,
-) -> None:
+async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> None:
     spl_token_instruction_layout = TOKEN_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = spl_token_instruction_layout.instruction_type
     data = spl_token_instruction_layout.args
@@ -420,7 +415,6 @@ async def parse(
             from_ata_addr=str(params.source),
             to_ata_addr=str(params.dest),
             source_owner=str(params.owner),
-            fee_payer=str(fee_payer),
         )
     elif instruction_type == InstructionType.APPROVE:
         parsed_data = AMOUNT_LAYOUT.parse(data)
@@ -595,7 +589,6 @@ async def parse(
             from_ata_addr=str(params.source),
             to_ata_addr=str(params.dest),
             source_owner=str(params.owner),
-            fee_payer=str(fee_payer),
             destination_owner=str(PublicKey(owner_address))
             if owner_address is not None
             else None,

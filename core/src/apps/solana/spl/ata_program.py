@@ -28,9 +28,7 @@ CreateAssociatedTokenAccountParams = namedtuple(
 )
 
 
-async def parse(
-    ctx: wire.Context, accounts: list[PublicKey], data: bytes, fee_payer: PublicKey
-) -> None:
+async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> None:
     """Parse create associated token account transaction params."""
     if data:
         instruction_type = struct.unpack("<B", data[:1])[0]
@@ -59,7 +57,7 @@ async def parse(
 
     await confirm_sol_create_ata(
         ctx,
-        fee_payer=str(fee_payer),
+        fee_payer=str(params.funding_account),
         funding_account=str(params.funding_account),
         associated_token_account=str(params.associated_token_account),
         wallet_address=str(params.wallet_address),
