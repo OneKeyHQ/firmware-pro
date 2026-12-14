@@ -30,14 +30,6 @@ class AuthorityType:
     """Authority to close a token account."""
 
 
-AUTHORITY_NAMES = {
-    AuthorityType.MINT_TOKENS: "Mint tokens",
-    AuthorityType.FREEZE_ACCOUNT: "Freeze account",
-    AuthorityType.ACCOUNT_OWNER: "Account owner",
-    AuthorityType.CLOSE_ACCOUNT: "Close account",
-}
-
-
 # class InitializeMintParams(NamedTuple):
 #     """Initialize token mint transaction params."""
 #     mint: PublicKey
@@ -322,6 +314,7 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
     spl_token_instruction_layout = TOKEN_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = spl_token_instruction_layout.instruction_type
     data = spl_token_instruction_layout.args
+    # pyright: off
     if instruction_type == InstructionType.INITIALIZE_MINT:
         if len(accounts) < 2:
             raise wire.DataError("Invalid InitializeMint accounts")
@@ -351,21 +344,10 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             ],
         )
     elif instruction_type == InstructionType.INITIALIZE_ACCOUNT:
-        if len(accounts) < 4:
-            raise wire.DataError("Invalid InitializeAccount accounts")
         params = InitializeAccountParams(
             account=accounts[0],
             mint=accounts[1],
             owner=accounts[2],
-        )
-        await _confirm_account_action(
-            ctx,
-            "Initialize token account",
-            [
-                ("Token account:", str(params.account)),
-                ("Mint:", str(params.mint)),
-                ("Owner:", str(params.owner)),
-            ],
         )
     elif instruction_type == InstructionType.INITIALIZE_MULTISIG:
         parsed_data = INITIALIZE_MULTISIG_LAYOUT.parse(data)
@@ -427,48 +409,21 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
         )
         await _confirm_approve(ctx, params, "Approve")
     elif instruction_type == InstructionType.REVOKE:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid Revoke accounts")
         params = RevokeParams(
             account=accounts[0],
             owner=accounts[1],
-            signers=accounts[2:],
-        )
-        await _confirm_account_action(
-            ctx,
-            "Revoke token delegate",
-            [("Token account:", str(params.account)), ("Owner:", str(params.owner))],
-            params.signers,
+            signers=accounts[2:] if len(accounts) > 2 else [],
         )
     elif instruction_type == InstructionType.SET_AUTHORITY:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid SetAuthority accounts")
         parsed_data = SET_AUTHORITY_LAYOUT.parse(data)
         params = SetAuthorityParams(
             account=accounts[0],
             current_authority=accounts[1],
-            signers=accounts[2:],
+            signers=accounts[2:] if len(accounts) > 2 else [],
             authority=parsed_data.authority_type,
-            new_authority=parsed_data.new_authority,
-        )
-        authority_name = AUTHORITY_NAMES.get(params.authority)
-        if authority_name is None:
-            raise wire.DataError("Invalid SPL authority type")
-        await _confirm_account_action(
-            ctx,
-            "Change token authority",
-            [
-                ("Mint or account:", str(params.account)),
-                ("Authority type:", authority_name),
-                ("Current authority:", str(params.current_authority)),
-                (
-                    "New authority:",
-                    "None"
-                    if params.new_authority is None
-                    else str(params.new_authority),
-                ),
-            ],
-            params.signers,
+            new_authority=parsed_data.new_authority
+            if parsed_data.new_authority_option
+            else None,
         )
     elif instruction_type == InstructionType.MINT_TO:
         parsed_data = AMOUNT_LAYOUT.parse(data)
@@ -507,23 +462,11 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             params.amount,
         )
     elif instruction_type == InstructionType.CLOSE_ACCOUNT:
-        if len(accounts) < 3:
-            raise wire.DataError("Invalid CloseAccount accounts")
         params = CloseAccountParams(
             account=accounts[0],
             dest=accounts[1],
             owner=accounts[2],
-            signers=accounts[3:],
-        )
-        await _confirm_account_action(
-            ctx,
-            "Close token account",
-            [
-                ("Token account:", str(params.account)),
-                ("Recipient of remaining SOL:", str(params.dest)),
-                ("Authority:", str(params.owner)),
-            ],
-            params.signers,
+            signers=accounts[3:] if len(accounts) > 3 else [],
         )
     elif instruction_type == InstructionType.FREEZE_ACCOUNT:
         params = FreezeAccountParams(
@@ -650,28 +593,15 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
         )
     elif instruction_type == InstructionType.SYNC_NATIVE:
         # update wrapped SOL balance
-        if not accounts:
-            raise wire.DataError("Invalid SyncNative accounts")
         params = SyncNativeParams(
             account=accounts[0],
         )
-        await _confirm_account_action(
-            ctx,
-            "Sync wrapped SOL",
-            [("Token account:", str(params.account))],
-        )
+    # pyright: on
     else:
 
         raise wire.DataError(
             f"Unknown spl-token program instruction type {instruction_type}"
         )
-
-
-async def _confirm_account_action(ctx, title, props, signers=()):
-    from trezor.ui.layouts import confirm_properties
-
-    props.extend(("Signer:", str(signer)) for signer in signers)
-    await confirm_properties(ctx, "spl_token_account", title, props)
 
 
 async def _confirm_approve(ctx, params, action, mint=None, decimals=None):
