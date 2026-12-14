@@ -1,11 +1,10 @@
 from collections import namedtuple
 
 from trezor.crypto import base58
-from trezor.utils import BufferReader
 
-from .constents import VERSION_PREFIX_MASK
+from .constents import LEGACY_HEADER_LEN, VERSION_PREFIX_MASK, VERSIONED_HEADER_LEN
 from .publickey import PublicKey
-from .utils.shortvec_encoding import read_length
+from .utils import shortvec_encoding as shortvec
 
 #  """An instruction to execute by a program."""
 #  accounts: bytes | list[int]
@@ -65,48 +64,66 @@ class Message:
     @staticmethod
     def deserialize(raw_message: bytes) -> tuple["Message", bool]:
         """Deserialize a message from a byte array."""
-        reader = BufferReader(raw_message)
-        prefix = reader.peek()
+        prefix = raw_message[0]
         if prefix & VERSION_PREFIX_MASK:
-            version = reader.get() & ~VERSION_PREFIX_MASK
+            version = prefix & ~VERSION_PREFIX_MASK
             if version != 0:
                 raise ValueError(
                     f"Expected versioned message with version 0 but found version {version}"
                 )
             is_versioned = True
+            num_required_signatures = raw_message[1]
+            num_readonly_signed_accounts = raw_message[2]
+            num_readonly_unsigned_accounts = raw_message[3]
+            body_index = VERSIONED_HEADER_LEN
         else:
             is_versioned = False
+            num_required_signatures = raw_message[0]
+            num_readonly_signed_accounts = raw_message[1]
+            num_readonly_unsigned_accounts = raw_message[2]
+            body_index = LEGACY_HEADER_LEN
         header = MessageHeader(
-            num_required_signatures=reader.get(),
-            num_readonly_signed_accounts=reader.get(),
-            num_readonly_unsigned_accounts=reader.get(),
+            num_required_signatures=num_required_signatures,
+            num_readonly_signed_accounts=num_readonly_signed_accounts,
+            num_readonly_unsigned_accounts=num_readonly_unsigned_accounts,
         )
+        raw_message = raw_message[body_index:]
 
-        accounts_length = read_length(reader)
-        account_keys = [reader.read(PublicKey.LENGTH) for _ in range(accounts_length)]
+        account_keys = []
+        accounts_length, accounts_offset = shortvec.decode_length(raw_message)
+        for _ in range(accounts_length):
+            key_bytes = raw_message[
+                accounts_offset : accounts_offset + PublicKey.LENGTH
+            ]
+            account_keys.append(str(PublicKey(key_bytes)))
+            accounts_offset += PublicKey.LENGTH
+        raw_message = raw_message[accounts_offset:]
 
-        recent_blockhash = base58.encode(reader.read(PublicKey.LENGTH))
+        recent_blockhash = base58.encode(raw_message[: PublicKey.LENGTH])
+        raw_message = raw_message[PublicKey.LENGTH :]  # noqa: E203
 
         instructions = []
-        for _ in range(read_length(reader)):
-            program_id_index = reader.get()
-            accounts = reader.read(read_length(reader))
-            data = reader.read(read_length(reader))
+        instruction_count, offset = shortvec.decode_length(raw_message)
+        raw_message = raw_message[offset:]
+        for _ in range(instruction_count):
+            program_id_index = raw_message[0]
+            raw_message = raw_message[1:]
+
+            accounts_length, offset = shortvec.decode_length(raw_message)
+            raw_message = raw_message[offset:]
+            accounts = raw_message[:accounts_length]
+            raw_message = raw_message[accounts_length:]
+
+            data_length, offset = shortvec.decode_length(raw_message)
+            raw_message = raw_message[offset:]
+            data = raw_message[:data_length]  # base58.encode(raw_message[:data_length])
+            raw_message = raw_message[data_length:]
+
             instructions.append(
                 CompiledInstruction(
                     program_id_index=program_id_index, accounts=accounts, data=data
                 )
             )
-
-        if is_versioned:
-            # Versioned transactions are blind-signed. Consume the lookup table
-            # records to validate their encoding without resolving their addresses.
-            for _ in range(read_length(reader)):
-                reader.read_memoryview(PublicKey.LENGTH)
-                reader.read_memoryview(read_length(reader))  # Writable indexes
-                reader.read_memoryview(read_length(reader))  # Read-only indexes
-        if reader.remaining_count():
-            raise ValueError("Trailing data in Solana message")
 
         return (
             Message(
