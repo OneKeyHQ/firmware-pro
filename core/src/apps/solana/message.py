@@ -55,19 +55,12 @@ class Message:
     followed by a compact-array of instructions.
     """
 
-    def __init__(
-        self,
-        args: MessageArgs,
-        lookup_accounts_count: int = 0,
-        has_empty_lookup: bool = False,
-    ) -> None:
+    def __init__(self, args: MessageArgs) -> None:
         """Init message object."""
         self.header = args.header
         self.account_keys = [PublicKey(key) for key in args.account_keys]
         self.recent_blockhash = args.recent_blockhash
         self.instructions = args.instructions
-        self.lookup_accounts_count = lookup_accounts_count
-        self.has_empty_lookup = has_empty_lookup
 
     @staticmethod
     def deserialize(raw_message: bytes) -> tuple["Message", bool]:
@@ -105,19 +98,13 @@ class Message:
                 )
             )
 
-        lookup_accounts_count = 0
-        has_empty_lookup = False
         if is_versioned:
-            # Count loaded accounts without resolving their addresses.
+            # Versioned transactions are blind-signed. Consume the lookup table
+            # records to validate their encoding without resolving their addresses.
             for _ in range(read_length(reader)):
                 reader.read_memoryview(PublicKey.LENGTH)
-                writable_count = read_length(reader)
-                reader.read_memoryview(writable_count)
-                readonly_count = read_length(reader)
-                reader.read_memoryview(readonly_count)
-                lookup_count = writable_count + readonly_count
-                lookup_accounts_count += lookup_count
-                has_empty_lookup = has_empty_lookup or lookup_count == 0
+                reader.read_memoryview(read_length(reader))  # Writable indexes
+                reader.read_memoryview(read_length(reader))  # Read-only indexes
         if reader.remaining_count():
             raise ValueError("Trailing data in Solana message")
 
@@ -128,9 +115,7 @@ class Message:
                     account_keys=account_keys,
                     recent_blockhash=recent_blockhash,
                     instructions=instructions,
-                ),
-                lookup_accounts_count=lookup_accounts_count,
-                has_empty_lookup=has_empty_lookup,
+                )
             ),
             is_versioned,
         )
