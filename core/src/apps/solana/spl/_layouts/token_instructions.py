@@ -27,34 +27,28 @@ class InstructionType:
     SYNC_NATIVE = 17
 
 
-def _parse_optional_pubkey(data: bytes) -> PublicKey | None:
-    if data:
-        if data[0] == 0:
-            return None
-        if data[0] == 1 and len(data) >= 1 + PublicKey.LENGTH:
-            return PublicKey(data[1 : 1 + PublicKey.LENGTH])
-    raise ValueError("Invalid optional SPL public key")
-
-
 # INITIALIZE_MINT_LAYOUT:
 #     "decimals" / Int8ul,
 #     "mint_authority" / PUBLIC_KEY_LAYOUT,
-#     "freeze_authority" / optional public key,
+#     "freeze_authority_option" / Int8ul,
+#     "freeze_authority" / PUBLIC_KEY_LAYOUT,
 class INITIALIZE_MINT_LAYOUT(
     namedtuple(
         "INITIALIZE_MINT_LAYOUT",
-        ["decimals", "mint_authority", "freeze_authority"],
+        ["decimals", "mint_authority", "freeze_authority_option", "freeze_authority"],
     )
 ):
     @staticmethod
     def parse(data: bytes) -> "INITIALIZE_MINT_LAYOUT":
-        if len(data) < 34:
-            raise ValueError("Truncated InitializeMint instruction")
+        (decimals,) = struct.unpack("<B", data[0:1])
         mint_authority = PublicKey(data[1:33])
+        (freeze_authority_option,) = struct.unpack("<B", data[33:34])
+        freeze_authority = PublicKey(data[34:66])
         return INITIALIZE_MINT_LAYOUT(
-            decimals=data[0],
+            decimals=decimals,
             mint_authority=mint_authority,
-            freeze_authority=_parse_optional_pubkey(data[33:]),
+            freeze_authority_option=freeze_authority_option,
+            freeze_authority=freeze_authority,
         )
 
 

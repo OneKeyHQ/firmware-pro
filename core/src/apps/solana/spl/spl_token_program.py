@@ -316,32 +316,14 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
     data = spl_token_instruction_layout.args
     # pyright: off
     if instruction_type == InstructionType.INITIALIZE_MINT:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid InitializeMint accounts")
         parsed_data = INITIALIZE_MINT_LAYOUT.parse(data)
         params = InitializeMintParams(
             mint=accounts[0],
             decimals=parsed_data.decimals,
-            mint_authority=parsed_data.mint_authority,
-            freeze_authority=parsed_data.freeze_authority,
-        )
-        from trezor.ui.layouts import confirm_properties
-
-        await confirm_properties(
-            ctx,
-            "spl_initialize_mint",
-            "Initialize mint",
-            [
-                ("Mint:", str(params.mint)),
-                ("Decimals:", str(params.decimals)),
-                ("Mint authority:", str(params.mint_authority)),
-                (
-                    "Freeze authority:",
-                    "None"
-                    if params.freeze_authority is None
-                    else str(params.freeze_authority),
-                ),
-            ],
+            authority=parsed_data.mint_authority,
+            freeze_authority=parsed_data.freeze_authority
+            if parsed_data.freeze_authority_option
+            else None,
         )
     elif instruction_type == InstructionType.INITIALIZE_ACCOUNT:
         params = InitializeAccountParams(
