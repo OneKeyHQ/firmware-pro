@@ -130,8 +130,34 @@ static void set_handle_flash_ecc_error(secbool val) {
   handle_flash_ecc_error = val;
 }
 
-// fault handlers
-void HardFault_Handler(void) {
+extern uint8_t __stack_guard_start;
+
+/*
+ * Region 12 overlays the normal SRAM mapping with an 8 KiB no-access guard
+ * below the bootloader MSP stack. It detects an MSP growing into the reserved
+ * boundary; it is not a general stack-clash or fault-injection mitigation.
+ */
+static void bootloader_stack_guard_config(secbool enabled) {
+  MPU_Region_InitTypeDef mpu_init_struct = {0};
+
+  mpu_init_struct.Enable =
+      (enabled == sectrue) ? MPU_REGION_ENABLE : MPU_REGION_DISABLE;
+  mpu_init_struct.Number = MPU_REGION_NUMBER12;
+  mpu_init_struct.BaseAddress = (uint32_t)(uintptr_t)&__stack_guard_start;
+  mpu_init_struct.Size = MPU_REGION_SIZE_8KB;
+  mpu_init_struct.SubRegionDisable = 0x00;
+  mpu_init_struct.TypeExtField = MPU_TEX_LEVEL0;
+  mpu_init_struct.AccessPermission = MPU_REGION_NO_ACCESS;
+  mpu_init_struct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+  mpu_init_struct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
+  mpu_init_struct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
+  mpu_init_struct.IsBufferable = MPU_ACCESS_NOT_BUFFERABLE;
+  HAL_MPU_ConfigRegion(&mpu_init_struct);
+  __DSB();
+  __ISB();
+}
+
+void bootloader_hardfault_handler(void) {
   error_shutdown("Internal error", "(HF)", NULL, NULL);
 }
 
@@ -654,6 +680,93 @@ static secbool refresh_supported_se(uint8_t* se_mode) {
                                   SE_MINIMUM_VERSION_PATCH);
 }
 
+static secbool firmware_verification_valid(const secbool result,
+                                           const secbool vhdr_valid,
+                                           const secbool hdr_valid,
+                                           const secbool code_valid) {
+  return (result == sectrue && vhdr_valid == sectrue && hdr_valid == sectrue &&
+          code_valid == sectrue)
+             ? sectrue
+             : secfalse;
+}
+
+static secbool firmware_headers_match(const vendor_header* const expected_vhdr,
+                                      const image_header* const expected_hdr,
+                                      const vendor_header* const actual_vhdr,
+                                      const image_header* const actual_hdr) {
+  if (expected_vhdr->magic != actual_vhdr->magic ||
+      expected_vhdr->hdrlen != actual_vhdr->hdrlen ||
+      expected_vhdr->expiry != actual_vhdr->expiry ||
+      expected_vhdr->version != actual_vhdr->version ||
+      expected_vhdr->vsig_m != actual_vhdr->vsig_m ||
+      expected_vhdr->vsig_n != actual_vhdr->vsig_n ||
+      expected_vhdr->vtrust != actual_vhdr->vtrust ||
+      expected_vhdr->vstr_len != actual_vhdr->vstr_len ||
+      expected_vhdr->sigmask != actual_vhdr->sigmask ||
+      expected_vhdr->vstr != actual_vhdr->vstr ||
+      expected_vhdr->vimg != actual_vhdr->vimg ||
+      memcmp(expected_vhdr->vpub, actual_vhdr->vpub,
+             sizeof(expected_vhdr->vpub)) != 0 ||
+      memcmp(expected_vhdr->sig, actual_vhdr->sig,
+             sizeof(expected_vhdr->sig)) != 0) {
+    return secfalse;
+  }
+
+  return (expected_hdr->magic == actual_hdr->magic &&
+          expected_hdr->hdrlen == actual_hdr->hdrlen &&
+          expected_hdr->expiry == actual_hdr->expiry &&
+          expected_hdr->codelen == actual_hdr->codelen &&
+          expected_hdr->version == actual_hdr->version &&
+          expected_hdr->fix_version == actual_hdr->fix_version &&
+          expected_hdr->onekey_version == actual_hdr->onekey_version &&
+          expected_hdr->hash_block == actual_hdr->hash_block &&
+          expected_hdr->purpose == actual_hdr->purpose &&
+          expected_hdr->se_minimum_version == actual_hdr->se_minimum_version &&
+          expected_hdr->sigmask == actual_hdr->sigmask &&
+          memcmp(expected_hdr->hashes, actual_hdr->hashes,
+                 sizeof(expected_hdr->hashes)) == 0 &&
+          memcmp(expected_hdr->build_id, actual_hdr->build_id,
+                 sizeof(expected_hdr->build_id)) == 0 &&
+          memcmp(expected_hdr->sig, actual_hdr->sig,
+                 sizeof(expected_hdr->sig)) == 0 &&
+          memcmp(expected_hdr->fingerprint, actual_hdr->fingerprint,
+                 sizeof(expected_hdr->fingerprint)) == 0)
+             ? sectrue
+             : secfalse;
+}
+
+static secbool __attribute__((noinline, noclone))
+verify_firmware_before_boot(const vendor_header* const expected_vhdr,
+                            const image_header* const expected_hdr,
+                            image_header* const actual_hdr) {
+  vendor_header rechecked_vhdr = {0};
+  image_header rechecked_hdr = {0};
+  secbool rechecked_vhdr_valid = secfalse;
+  secbool rechecked_hdr_valid = secfalse;
+  secbool rechecked_code_valid = secfalse;
+
+  set_handle_flash_ecc_error(sectrue);
+  volatile secbool recheck_result =
+      verify_firmware(&rechecked_vhdr, &rechecked_hdr, &rechecked_vhdr_valid,
+                      &rechecked_hdr_valid, &rechecked_code_valid, NULL, 0);
+  set_handle_flash_ecc_error(secfalse);
+
+  // This only separates the two checks in time. The recheck and encoded state
+  // checks below provide the fail-closed authorization decision.
+  wait_random();
+
+  if (firmware_verification_valid(recheck_result, rechecked_vhdr_valid,
+                                  rechecked_hdr_valid,
+                                  rechecked_code_valid) != sectrue ||
+      firmware_headers_match(expected_vhdr, expected_hdr, &rechecked_vhdr,
+                             &rechecked_hdr) != sectrue) {
+    return secfalse;
+  }
+
+  *actual_hdr = rechecked_hdr;
+  return sectrue;
+}
+
 static BOOT_TARGET decide_boot_target(vendor_header* const vhdr,
                                       image_header* const hdr,
                                       secbool* vhdr_valid, secbool* hdr_valid,
@@ -685,7 +798,8 @@ static BOOT_TARGET decide_boot_target(vendor_header* const vhdr,
   }
 
   // check firmware
-  if (all_good != sectrue) {
+  if (firmware_verification_valid(all_good, *vhdr_valid, *hdr_valid,
+                                  *code_valid) != sectrue) {
     boot_target = BOOT_TARGET_BOOTLOADER;
     return boot_target;
   }
@@ -705,6 +819,7 @@ int main(void) {
   mpu_config_firmware(sectrue, secfalse);
   mpu_config_base();  // base config last as it contains deny access layers and
                       // mpu may already running
+  bootloader_stack_guard_config(sectrue);
   mpu_ctrl(sectrue);  // ensure enabled
 
   // disable all external communication or user input irq
@@ -772,6 +887,9 @@ int main(void) {
   if (se_version_supported == sectrue) {
     device_para_init();
     device_parameters_initialized = true;
+  } else {
+    // Upgrade mode still needs the provisioned serial before the SE update.
+    device_load_serial();
   }
 
 #if !PRODUCTION
@@ -900,10 +1018,22 @@ int main(void) {
     }
 
     display_clear();
+
+    if (verify_firmware_before_boot(&vhdr, &hdr, &hdr) != sectrue) {
+      error_shutdown("Firmware verification", "failed before boot", NULL,
+                     "Tap to restart.");
+      return -1;
+    }
+
     bus_fault_disable();
 
     // enable firmware region
     mpu_config_firmware(sectrue, sectrue);
+
+    __disable_irq();
+    __disable_fault_irq();
+    // Older firmware startup code clears SRAM before configuring its MPU.
+    bootloader_stack_guard_config(secfalse);
 
     jump_to(FIRMWARE_START + vhdr.hdrlen + hdr.hdrlen);
   }

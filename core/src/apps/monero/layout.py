@@ -95,6 +95,7 @@ async def require_confirm_transaction(
     if tsx_data.unlock_time != 0:
         await _require_confirm_unlock_time(ctx, tsx_data.unlock_time)
 
+    payment_id_shown = False
     for idx, dst in enumerate(outputs):
         is_change = change_idx is not None and idx == change_idx
         if is_change:
@@ -107,10 +108,12 @@ async def require_confirm_transaction(
         else:
             cur_payment = None
         await _require_confirm_output(ctx, dst, network_type, cur_payment)
+        if cur_payment is not None:
+            payment_id_shown = True
 
     if (
         tsx_data.payment_id
-        and not tsx_data.integrated_indices
+        and not payment_id_shown
         and tsx_data.payment_id != DUMMY_PAYMENT_ID
     ):
         await _require_confirm_payment_id(ctx, tsx_data.payment_id)
@@ -146,11 +149,13 @@ async def _require_confirm_output(
 
 
 async def _require_confirm_payment_id(ctx: Context, payment_id: bytes) -> None:
+    from ubinascii import hexlify
+
     await confirm_blob(
         ctx,
         "confirm_payment_id",
         title=_(i18n_keys.TITLE__PAYMENT_ID),
-        data=payment_id,
+        data="0x" + hexlify(payment_id).decode(),
         br_code=ButtonRequestType.SignTx,
     )
 

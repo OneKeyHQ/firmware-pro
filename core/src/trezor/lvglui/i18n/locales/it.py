@@ -1075,5 +1075,9 @@ translations = [
     "Imposta luminosità",
     "Seleziona l'indirizzo",
     "Vai all'indirizzo",
+    "Importo (unità di base)",
+    "Periodo di blocco",
+    "{} blocchi",
+    "Valore predefinito della rete",
 ]
 # fmt: on

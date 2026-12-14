@@ -101,16 +101,18 @@ static bool inline packet_process(
     {
         size_t process_size =
             (msg_len < (buff_len - MSG_HEADER_LEN_FIRST)) ? msg_len : (buff_len - MSG_HEADER_LEN_FIRST);
-        memcpy(desc_buff, src_buff + MSG_HEADER_LEN_FIRST, process_size);
+        // Async reception removes packet headers in place; the ranges overlap.
+        memmove(desc_buff, src_buff + MSG_HEADER_LEN_FIRST, process_size);
         *outside_counter += process_size;
         return true;
     }
     else if ( src_buff[0] == '?' && (*outside_counter != 0) )
     {
-        size_t process_size = (msg_len < (buff_len - MSG_HEADER_LEN_SUBSEQUENT))
-                                ? msg_len
+        size_t remaining = msg_len - *outside_counter;
+        size_t process_size = (remaining < (buff_len - MSG_HEADER_LEN_SUBSEQUENT))
+                                ? remaining
                                 : (buff_len - MSG_HEADER_LEN_SUBSEQUENT);
-        memcpy(desc_buff, src_buff + MSG_HEADER_LEN_SUBSEQUENT, process_size);
+        memmove(desc_buff, src_buff + MSG_HEADER_LEN_SUBSEQUENT, process_size);
         *outside_counter += process_size;
         return true;
     }
@@ -255,41 +257,34 @@ bool recv_msg_async_parse(
     uint8_t iface_num, uint32_t msg_size, uint8_t* buf, const pb_msgdesc_t* fields, void* msg
 )
 {
-    // sanity check
-    if ( msg_size > SDRAM_BOOLOADER_BUFFER_RECV_LEN )
+    // The raw buffer must fit packet headers and the final packet's padding.
+    const size_t first = IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST;
+    const size_t next = IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT;
+    uint32_t remaining = msg_size > first ? 1 + (msg_size - first - 1) / next : 0;
+    if ( remaining >= sizeof(bl_buffer->recv_buff) / IO_PACKET_SIZE )
+    {
+        // Bound the entire discard, even when the sender stops mid-message.
+        uint32_t start = HAL_GetTick();
+        while ( remaining-- )
+        {
+            uint32_t elapsed = HAL_GetTick() - start;
+            if ( elapsed >= IO_TIMEOUT )
+                break;
+            int timeout = IO_TIMEOUT - elapsed;
+            int read = host_channel == CHANNEL_USB
+                         ? usb_webusb_read_blocking(iface_num, buf, IO_PACKET_SIZE, timeout)
+                         : spi_read_blocking(buf, timeout);
+            if ( read != IO_PACKET_SIZE )
+                break;
+        }
+        send_failure_nocheck(iface_num, FailureType_Failure_DataError, "Message too large");
         return false;
+    }
 
-    // new transfer, wipe buffer
+    size_t expected_raw_size = (remaining + 1) * IO_PACKET_SIZE;
     memzero(bl_buffer->recv_buff, SDRAM_BOOLOADER_BUFFER_RECV_LEN);
-
-    // recv buffer count
-    size_t recv_count_raw = 0;
-
-    // process initial packet
-    memcpy(bl_buffer->recv_buff + recv_count_raw, buf, IO_PACKET_SIZE);
-    recv_count_raw += IO_PACKET_SIZE;
-
-    // expacted raw receive size
-    size_t expected_raw_size = 0;
-
-    if ( msg_size > (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST) )
-    {
-        // first packet
-        expected_raw_size += IO_PACKET_SIZE;
-        // mid packetS
-        expected_raw_size += (msg_size - (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST)) /
-                             (IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT) * IO_PACKET_SIZE;
-        // last packet
-        expected_raw_size += ((msg_size - (IO_PACKET_SIZE - MSG_HEADER_LEN_FIRST)) %
-                                  (IO_PACKET_SIZE - MSG_HEADER_LEN_SUBSEQUENT) ==
-                              0)
-                               ? 0
-                               : IO_PACKET_SIZE;
-    }
-    else
-    {
-        expected_raw_size += MSG_HEADER_LEN_FIRST + msg_size;
-    }
+    memcpy(bl_buffer->recv_buff, buf, IO_PACKET_SIZE);
+    size_t recv_count_raw = IO_PACKET_SIZE;
 
     int retry = 0;
     int result = 0;
@@ -580,44 +575,6 @@ update_info_t update_info = {0};
 
 #define UPDATE_INFO_FILE "0:update_res"
 
-static secbool check_se_version(void)
-{
-
-    if ( update_info.mcu_update_info.se_minimum_version != 0 )
-    {
-        char* se_version = se01_get_version();
-
-        // SE have new version
-        if ( update_info.se_new_version != 0 )
-        {
-            const char* se_new_version = format_ver("%d.%d.%d", update_info.se_new_version);
-
-            // check SE new version is greater than current version
-            if ( compare_str_version(se_new_version, se_version) < 0 )
-            {
-                return secfalse;
-            }
-
-            if ( version_compare(update_info.se_new_version, update_info.mcu_update_info.se_minimum_version) <
-                 0 )
-            {
-                return secfalse;
-            }
-        }
-        else
-        {
-            const char* se_minimum_version =
-                format_ver("%d.%d.%d", update_info.mcu_update_info.se_minimum_version);
-
-            if ( compare_str_version(se_version, se_minimum_version) < 0 )
-            {
-                return secfalse;
-            }
-        }
-    }
-    return sectrue;
-}
-
 static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_t buffer_len)
 {
     vendor_header file_vhdr;
@@ -716,6 +673,7 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 return -1;
             });
 
+            update_info.mcu_update_info.se_minimum_version = file_hdr.se_minimum_version;
             update_info.mcu_update_info.vendor_changed = sectrue;
             update_info.mcu_update_info.wipe_required = sectrue;
             update_info.mcu_update_info.purpose_changed = secfalse;
@@ -738,7 +696,6 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                     {
                         // vendor identity match
                         update_info.mcu_update_info.vendor_changed = secfalse;
-                        update_info.mcu_update_info.se_minimum_version = file_hdr.se_minimum_version;
 
                         if ( current_hdr.purpose != file_hdr.purpose )
                         {
@@ -825,25 +782,20 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 send_failure(iface_num, FailureType_Failure_ProcessError, "SE firmware length error!");
                 return -1;
             }
-            char* se_version = NULL;
-            uint8_t index = 0;
-            switch ( thd89_hdr.i2c_address << 1 )
+            uint32_t address = (uint32_t)thd89_hdr.i2c_address << 1;
+            uint8_t index;
+            switch ( address )
             {
             case THD89_1ST_ADDRESS:
-                update_info.se_new_version = thd89_hdr.version;
-                se_version = se01_get_version();
                 index = 0;
                 break;
             case THD89_2ND_ADDRESS:
-                se_version = se02_get_version();
                 index = 1;
                 break;
             case THD89_3RD_ADDRESS:
-                se_version = se03_get_version();
                 index = 2;
                 break;
             case THD89_4TH_ADDRESS:
-                se_version = se04_get_version();
                 index = 3;
                 break;
             default:
@@ -851,24 +803,29 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
                 return -1;
             }
 
-            strncpy(
-                update_info.items[update_info.item_count].current_version, se_version,
-                sizeof(update_info.items[update_info.item_count].current_version)
-            );
-            strncpy(
-                update_info.items[update_info.item_count].new_version,
-                format_ver("%d.%d.%d", thd89_hdr.version),
-                sizeof(update_info.items[update_info.item_count].new_version)
-            );
-
             if ( update_info.se_address[index] == 0 )
             {
-                update_info.items[update_info.item_count].type = UPDATE_SE;
-                update_info.items[update_info.item_count].offset = p_data - buffer;
-                update_info.items[update_info.item_count].length = thd89_hdr.codelen + IMAGE_HEADER_SIZE;
+                update_item_t* item = &update_info.items[update_info.item_count];
+                int version_len =
+                    se_get_version(address, item->current_version, sizeof(item->current_version) - 1);
+                if ( version_len <= 0 || version_len >= (int)sizeof(item->current_version) )
+                {
+                    strcpy(item->current_version, "unknown");
+                }
+                else
+                {
+                    item->current_version[version_len] = '\0';
+                }
+                strncpy(
+                    item->new_version, format_ver("%d.%d.%d", thd89_hdr.version), sizeof(item->new_version)
+                );
+                item->type = UPDATE_SE;
+                item->offset = p_data - buffer;
+                item->length = thd89_hdr.codelen + IMAGE_HEADER_SIZE;
                 update_info.item_count++;
                 update_info.se_location[index] = update_info.item_count;
-                update_info.se_address[index] = thd89_hdr.i2c_address << 1;
+                update_info.se_address[index] = address;
+                update_info.se_new_versions[index] = thd89_hdr.version;
                 update_info.se_count++;
             }
             p_data += thd89_hdr.codelen + IMAGE_HEADER_SIZE;
@@ -938,7 +895,10 @@ static int check_file_contents(uint8_t iface_num, const uint8_t* buffer, uint32_
         send_failure(iface_num, FailureType_Failure_ProcessError, "Update file unknown type!");
         return -1;
     }
-    if ( !check_se_version() )
+    if ( se_upgrade_versions_at_least(
+             update_info.mcu_update_info.se_minimum_version, update_info.se_new_versions,
+             update_info.se_location, update_info.mcu_update_info.vendor_changed == secfalse
+         ) != sectrue )
     {
         send_failure(iface_num, FailureType_Failure_ProcessError, "SE version mismatch!");
         return -1;
@@ -1074,6 +1034,7 @@ static secbool firmware_install_confirm(void)
 
 static int update_firmware_from_file(uint8_t iface_num, const char* path, bool check_only)
 {
+    const bool resume_at_boot = iface_num == USB_IFACE_NULL;
     uint32_t update_data_len = 0;
 
     // wipe whole buffer
@@ -1260,7 +1221,7 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         return 0;
     }
 
-    if ( iface_num != USB_IFACE_NULL )
+    if ( !resume_at_boot )
     {
         if ( !firmware_install_confirm_vendor_or_purpose_change() )
         {
@@ -1276,9 +1237,9 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         send_success_nocheck(iface_num, "Firmware install confirmed");
     }
 
-    enable_usb_tiny_task(iface_num == USB_IFACE_NULL ? true : false);
+    enable_usb_tiny_task(resume_at_boot);
 
-    if ( iface_num == USB_IFACE_NULL )
+    if ( resume_at_boot )
     {
         iface_num = USB_IFACE_NUM;
     }
@@ -1463,10 +1424,16 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
         ui_screen_install_title_clear();
         ui_screen_progress_bar_init("System Firmware", NULL, current_percent);
 
-        // selectively wipe user data and reset se
-        if ( update_info.mcu_update_info.wipe_required )
+        // Complete the required storage wipe before installing the MCU firmware.
+        if ( update_info.mcu_update_info.wipe_required && se_reset_storage() != sectrue )
         {
-            se_reset_storage();
+            send_failure_nocheck(iface_num, FailureType_Failure_ProcessError, "Storage wipe failed!");
+            disable_usb_tiny_task();
+            if ( resume_at_boot )
+            {
+                error_shutdown("Firmware update failed", "Storage wipe failed", NULL, NULL);
+            }
+            return -1;
         }
 
         char err_msg[64];
@@ -1513,23 +1480,28 @@ static int update_firmware_from_file(uint8_t iface_num, const char* path, bool c
     return 0;
 }
 
+static bool valid_update_path(const char* path, uint32_t len)
+{
+    if ( len == 0 || len > FF_MAX_LFN )
+        return false;
+    for ( uint32_t i = 0; i < len; i++ )
+    {
+        if ( path[i] < 32 || path[i] > 126 )
+            return false;
+    }
+    return true;
+}
+
 int check_firmware_from_file(uint8_t iface_num)
 {
-    char path_buffer[FF_MAX_LFN] = {0};
+    char path_buffer[FF_MAX_LFN + 1];
     uint32_t br = 0;
-    if ( emmc_fs_file_read(UPDATE_INFO_FILE, 0, path_buffer, FF_MAX_LFN, &br) )
-    {
-        for ( uint32_t i = 0; i < br; i++ )
-        {
-            if ( path_buffer[i] < 32 || path_buffer[i] > 126 )
-            {
-                return -1;
-            }
-        }
-        emmc_fs_file_delete(UPDATE_INFO_FILE);
-        return update_firmware_from_file(iface_num, path_buffer, false);
-    }
-    return -1;
+    if ( !emmc_fs_file_read(UPDATE_INFO_FILE, 0, path_buffer, sizeof(path_buffer), &br) )
+        return -1;
+    if ( !emmc_fs_file_delete(UPDATE_INFO_FILE) || !valid_update_path(path_buffer, br) )
+        return -1;
+    path_buffer[br] = '\0';
+    return update_firmware_from_file(iface_num, path_buffer, false);
 }
 
 int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t* buf)
@@ -1543,7 +1515,13 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
 
     if ( ret == 0 )
     {
-
+        uint32_t path_len = strlen(msg_recv.path);
+        if ( !valid_update_path(msg_recv.path, path_len) )
+        {
+            delete_bootloader_update();
+            send_failure(iface_num, FailureType_Failure_DataError, "Invalid update path");
+            return -4;
+        }
         ret = update_firmware_from_file(iface_num, msg_recv.path, true);
         if ( ret != 0 )
         {
@@ -1575,14 +1553,18 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
         }
 
         // reboot to update bootloader
-        ExecuteCheck_MSGS_ADV(
-            emmc_fs_file_write(UPDATE_INFO_FILE, 0, msg_recv.path, strlen(msg_recv.path), NULL, true, false),
-            true,
-            {
-                send_failure(iface_num, FailureType_Failure_ProcessError, "Update file write failed!");
-                return -1;
-            }
-        );
+        uint32_t written = 0;
+        if ( !emmc_fs_file_write(UPDATE_INFO_FILE, 0, msg_recv.path, path_len, &written, true, false) ||
+             written != path_len )
+        {
+            // The boardloader also checks for standalone updates after an error reboot.
+            delete_bootloader_update();
+            emmc_fs_file_delete(UPDATE_INFO_FILE);
+            send_failure_nocheck(iface_num, FailureType_Failure_ProcessError, "Update file write failed!");
+            // Restore both the visible page and its touch handler without rebooting.
+            ui_bootloader_first(NULL);
+            return -4;
+        }
         send_success_nocheck(iface_num, "Firmware install confirmed");
         hal_delay(100);
         restart();
@@ -1631,49 +1613,28 @@ int process_msg_FirmwareUpdateEmmc(uint8_t iface_num, uint32_t msg_size, uint8_t
 
 int process_msg_EmmcFixPermission(uint8_t iface_num, uint32_t msg_size, uint8_t* buf)
 {
-    // fix onekey data and user data
-    ExecuteCheck_MSGS_ADV(emmc_fs_mount(true, true), true, {
-#if PRODUCTION
+    // Keep volumes already in use by the bootloader mounted across this command.
+    bool mount_onekey = !emmc_wrapper_status.is_mounted_onekey_data;
+    bool mount_user = !emmc_wrapper_status.is_mounted_user_data;
+    const char* failed = NULL;
+    if ( !emmc_fs_mount(mount_onekey, mount_user) )
+        failed = "emmc_fs_mount";
+    else if ( !emmc_fs_fix_permission(true, true) )
+        failed = "emmc_fs_fix_permission";
+
+    // FatFs may register a volume even if its immediate mount failed.
+    if ( mount_onekey && !emmc_fs_unmount(true, false) )
+        failed = "emmc_fs_unmount";
+    if ( mount_user && !emmc_fs_unmount(false, true) )
+        failed = "emmc_fs_unmount";
+
+    if ( failed )
+    {
         send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
+            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, failed
         );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
         return -1;
-    });
-    ExecuteCheck_MSGS_ADV(emmc_fs_fix_permission(true, true), true, {
-#if PRODUCTION
-        send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
-        );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
-        return -1;
-    });
-    ExecuteCheck_MSGS_ADV(emmc_fs_unmount(true, true), true, {
-#if PRODUCTION
-        send_failure_detailed(
-            iface_num, FailureType_Failure_ProcessError, "%s -> %s Failed", __func__, str_func_call
-        );
-#else
-      char emmc_fs_status_str[512];
-      emmc_fs_format_status(emmc_fs_status_str, 512);
-      send_failure_detailed(
-        iface_num, FailureType_Failure_ProcessError,
-        "%s -> %s Failed \n%s", __func__, str_func_call, emmc_fs_status_str);
-#endif
-        return -1;
-    });
+    }
 
     send_success_nocheck(iface_num, "Succeed");
     return 0;

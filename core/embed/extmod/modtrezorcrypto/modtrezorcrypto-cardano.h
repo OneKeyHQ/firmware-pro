@@ -46,22 +46,24 @@
 ///     """
 STATIC mp_obj_t mod_trezorcrypto_cardano_derive_icarus(size_t n_args,
                                                        const mp_obj_t *args) {
-  mp_buffer_info_t mnemo = {0}, phrase = {0};
-  mp_get_buffer_raise(args[0], &mnemo, MP_BUFFER_READ);
+  mp_buffer_info_t phrase = {0};
+  const char *pmnemonic = mp_obj_str_get_str(args[0]);
   mp_get_buffer_raise(args[1], &phrase, MP_BUFFER_READ);
-  const char *pmnemonic = mnemo.len > 0 ? mnemo.buf : "";
   const char *ppassphrase = phrase.len > 0 ? phrase.buf : "";
 
   bool trezor_derivation = mp_obj_is_true(args[2]);
 
+  vstr_t vstr = {0};
+  vstr_init_len(&vstr, CARDANO_SECRET_LENGTH);
+
   uint8_t mnemonic_bits[64] = {0};
   int mnemonic_bits_len = mnemonic_to_bits(pmnemonic, mnemonic_bits);
   if (mnemonic_bits_len == 0 || mnemonic_bits_len % 33 != 0) {
+    memzero(mnemonic_bits, sizeof(mnemonic_bits));
+    memzero(vstr.buf, vstr.len);
+    vstr_clear(&vstr);
     mp_raise_ValueError("Invalid mnemonic");
   }
-
-  vstr_t vstr = {0};
-  vstr_init_len(&vstr, CARDANO_SECRET_LENGTH);
 
   void (*callback)(uint32_t current, uint32_t total) = NULL;
   if (n_args > 3) {
@@ -84,9 +86,12 @@ STATIC mp_obj_t mod_trezorcrypto_cardano_derive_icarus(size_t n_args,
       (const uint8_t *)ppassphrase, phrase.len, mnemonic_bits,
       mnemonic_bytes_used, (uint8_t *)vstr.buf, callback);
 
+  memzero(mnemonic_bits, sizeof(mnemonic_bits));
   ui_wait_callback = mp_const_none;
 
   if (res != 1) {
+    memzero(vstr.buf, vstr.len);
+    vstr_clear(&vstr);
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in Icarus derivation.");
   }
@@ -113,6 +118,7 @@ STATIC mp_obj_t mod_trezorcrypto_from_secret(mp_obj_t secret) {
   o->base.type = &mod_trezorcrypto_HDNode_type;
   const int res = hdnode_from_secret_cardano(bufinfo.buf, &o->hdnode);
   if (res != 1) {
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in constructing Cardano node.");
   }
@@ -134,24 +140,26 @@ STATIC mp_obj_t mod_trezorcrypto_from_seed_slip23(mp_obj_t seed) {
     mp_raise_ValueError("Invalid seed");
   }
 
+  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
+  o->base.type = &mod_trezorcrypto_HDNode_type;
   uint8_t secret[CARDANO_SECRET_LENGTH] = {0};
-  HDNode hdnode = {0};
   int res = 0;
 
   res = secret_from_seed_cardano_slip23(bufinfo.buf, bufinfo.len, secret);
   if (res != 1) {
+    memzero(secret, sizeof(secret));
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in SLIP-23 derivation.");
   }
-  res = hdnode_from_secret_cardano(secret, &hdnode);
+  res = hdnode_from_secret_cardano(secret, &o->hdnode);
+  memzero(secret, sizeof(secret));
   if (res != 1) {
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in constructing Cardano node.");
   }
 
-  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  o->base.type = &mod_trezorcrypto_HDNode_type;
-  o->hdnode = hdnode;
   o->fingerprint = hdnode_fingerprint(&o->hdnode);
   return MP_OBJ_FROM_PTR(o);
 }
@@ -170,24 +178,26 @@ STATIC mp_obj_t mod_trezorcrypto_from_seed_ledger(mp_obj_t seed) {
     mp_raise_ValueError("Invalid seed");
   }
 
+  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
+  o->base.type = &mod_trezorcrypto_HDNode_type;
   uint8_t secret[CARDANO_SECRET_LENGTH] = {0};
-  HDNode hdnode = {0};
   int res = 0;
 
   res = secret_from_seed_cardano_ledger(bufinfo.buf, bufinfo.len, secret);
   if (res != 1) {
+    memzero(secret, sizeof(secret));
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in Ledger derivation.");
   }
-  res = hdnode_from_secret_cardano(secret, &hdnode);
+  res = hdnode_from_secret_cardano(secret, &o->hdnode);
+  memzero(secret, sizeof(secret));
   if (res != 1) {
+    memzero(&o->hdnode, sizeof(o->hdnode));
     mp_raise_msg(&mp_type_RuntimeError,
                  "Unexpected failure in constructing Cardano node.");
   }
 
-  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  o->base.type = &mod_trezorcrypto_HDNode_type;
-  o->hdnode = hdnode;
   o->fingerprint = hdnode_fingerprint(&o->hdnode);
   return MP_OBJ_FROM_PTR(o);
 }

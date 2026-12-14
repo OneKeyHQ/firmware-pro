@@ -13,6 +13,18 @@ if TYPE_CHECKING:
 RSKIP60_NETWORKS = (30, 31)
 
 
+def erc1155_transfer_data(calldata: bytes) -> bytes:
+    # The decoded safeTransferFrom form supports at most one ABI data word.
+    offset = int.from_bytes(calldata[132:164], "big")
+    size = int.from_bytes(calldata[164:196], "big")
+    if offset != 160 or size > 32 or len(calldata) != (228 if size else 196):
+        raise wire.DataError("Invalid call data")
+    end = 196 + size
+    if any(calldata[end:]):
+        raise wire.DataError("Invalid call data padding")
+    return calldata[196:end]
+
+
 def address_from_bytes(
     address_bytes: bytes, network: EthereumNetworkInfo = networks.UNKNOWN_NETWORK
 ) -> str:
@@ -47,6 +59,17 @@ def address_from_bytes(
             return hex_letter
 
     return "0x" + "".join(_maybe_upper(i) for i in range(len(address_hex)))
+
+
+def derive_signing_node(
+    keychain, address_n, expected_address: str, network=networks.UNKNOWN_NETWORK
+):
+    # THD89 signing uses the SE's selected key. Re-derive after confirmations
+    # and verify it remains the account that was displayed to the user.
+    node = keychain.derive(address_n, force_strict=False)
+    if address_from_bytes(node.ethereum_pubkeyhash(), network) != expected_address:
+        raise wire.ProcessError("Signing account changed")
+    return node
 
 
 def bytes_from_address(address: str) -> bytes:

@@ -1075,5 +1075,9 @@ translations = [
     "Helligkeit einstellen",
     "Adresse auswählen",
     "Gehe zu Adresse",
+    "Betrag (Basiseinheiten)",
+    "Sperrfrist",
+    "{} Blöcke",
+    "Netzwerkstandard",
 ]
 # fmt: on

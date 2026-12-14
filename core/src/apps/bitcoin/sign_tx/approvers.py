@@ -10,7 +10,11 @@ from trezor.utils import HashWriter
 from apps.common import safety_checks
 
 from .. import writers
-from ..authorization import FEE_RATE_DECIMALS
+from ..authorization import (
+    FEE_RATE_DECIMALS,
+    MAX_OUTPUT_WEIGHT,
+    MIN_REGISTRABLE_OUTPUT_AMOUNT,
+)
 from ..common import input_is_external_unverified
 from ..keychain import validate_path_against_script_type
 from . import helpers, tx_weight
@@ -200,10 +204,15 @@ class BasicApprover(Approver):
 
         if self.orig_total_in:
             # Skip output confirmation for replacement transactions,
-            # but don't allow adding new OP_RETURN outputs.
+            # but only allow new external outputs in PayJoin. New OP_RETURN
+            # outputs are never allowed.
             if txo.script_type == OutputScriptType.PAYTOOPRETURN and not orig_txo:
                 raise wire.ProcessError(
                     "Adding new OP_RETURN outputs in replacement transactions is not supported."
+                )
+            if not orig_txo and not self.is_payjoin():
+                raise wire.ProcessError(
+                    "Adding new outputs in replacement transactions is not supported."
                 )
         elif txo.payment_req_index is None or self.show_payment_req_details:
             # Ask user to confirm output, unless it is part of a payment
@@ -335,13 +344,6 @@ class BasicApprover(Approver):
 
 
 class CoinJoinApprover(Approver):
-    # Minimum registrable output amount accepted by the CoinJoin coordinator.
-    # The CoinJoin request may specify an even lower amount.
-    MIN_REGISTRABLE_OUTPUT_AMOUNT = const(5000)
-
-    # Largest possible weight of an output supported by Trezor (P2TR or P2WSH).
-    MAX_OUTPUT_WEIGHT = const(4 * (8 + 1 + 1 + 1 + 32))
-
     # Masks for the signable and no_fee bits in coinjoin_flags.
     COINJOIN_FLAGS_SIGNABLE = const(0x01)
     COINJOIN_FLAGS_NO_FEE = const(0x02)
@@ -435,6 +437,16 @@ class CoinJoinApprover(Approver):
         super().add_change_output(txo, script_pubkey)
         self.our_weight.add_output(script_pubkey)
 
+    async def add_external_output(
+        self,
+        txo: TxOutput,
+        script_pubkey: bytes,
+        orig_txo: TxOutput | None = None,
+    ) -> None:
+        if txo.address_n:
+            raise wire.ProcessError("Unauthorized output path")
+        await super().add_external_output(txo, script_pubkey, orig_txo)
+
     async def approve_orig_txids(
         self, tx_info: TxInfo, orig_txs: list[OriginalTxInfo]
     ) -> None:
@@ -499,16 +511,19 @@ class CoinJoinApprover(Approver):
         # For the next step we need to estimate an upper bound on the mining fee used by the
         # coordinator. The coordinator does not include the base weight of the transaction when
         # computing the mining fee, so we take this into account.
-        max_fee_per_weight_unit = mining_fee / (
-            self.weight.get_weight() - self.weight.get_base_weight()
+        # The authorization's mining-fee cap applies to the output-registration
+        # allowance too, so the coordinator cannot inflate it with external fees.
+        max_fee_per_weight_unit = min(
+            mining_fee / (self.weight.get_weight() - self.weight.get_base_weight()),
+            self.authorization.params.max_fee_per_kvbyte / 4000,
         )
 
         # Calculate the minimum registrable output amount in a CoinJoin plus the mining fee that it
         # would cost to register. Amounts below this value are left to the coordinator or miners
         # and effectively constitute an extra fee for the user.
         min_allowed_output_amount_plus_fee = (
-            min(self.request.min_registrable_amount, self.MIN_REGISTRABLE_OUTPUT_AMOUNT)
-            + max_fee_per_weight_unit * self.MAX_OUTPUT_WEIGHT
+            min(self.request.min_registrable_amount, MIN_REGISTRABLE_OUTPUT_AMOUNT)
+            + max_fee_per_weight_unit * MAX_OUTPUT_WEIGHT
         )
 
         if our_fees > (

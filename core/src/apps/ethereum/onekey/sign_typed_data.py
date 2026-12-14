@@ -24,16 +24,24 @@ from apps.common import paths
 from .. import networks
 from ..helpers import (
     address_from_bytes,
+    derive_signing_node,
     get_color_and_icon,
     get_display_network_name,
     get_type_name_onekey,
 )
 from ..layout import (
+    confirm_domain_container,
     confirm_empty_typed_message,
     confirm_typed_data_final,
+    confirm_typed_data_signer,
     confirm_typed_value_onekey,
     should_show_array,
     should_show_struct,
+)
+from ..sign_typed_data import (
+    confirm_domain,
+    show_eip712_warning,
+    validate_domain_members,
 )
 from .keychain import PATTERNS_ADDRESS, with_keychain_from_path
 
@@ -68,11 +76,12 @@ async def sign_typed_data(
 
         ack = await ctx.call(EthereumGnosisSafeTxRequest(), EthereumGnosisSafeTxAck)
         return await sign_safe_tx(ctx, ack, keychain, msg.address_n)
+    node = keychain.derive(msg.address_n, force_strict=False)
+    address = address_from_bytes(node.ethereum_pubkeyhash())
+    await confirm_typed_data_signer(ctx, address)
     data_hash = await generate_typed_data_hash(
         ctx, msg.primary_type, msg.metamask_v4_compat
     )
-
-    node = keychain.derive(msg.address_n, force_strict=False)
 
     if device.is_turbomode_enabled():
         from trezor.ui.layouts.lvgl import confirm_turbo
@@ -83,12 +92,13 @@ async def sign_typed_data(
             network.name if network else _(i18n_keys.MSG__UNKNOWN_NETWORK),
         )
 
+    node = derive_signing_node(keychain, msg.address_n, address)
     signature = secp256k1.sign(
         node.private_key(), data_hash, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
 
     return EthereumTypedDataSignature(
-        address=address_from_bytes(node.ethereum_pubkeyhash()),
+        address=address,
         signature=signature[1:] + signature[0:1],
     )
 
@@ -108,18 +118,16 @@ async def generate_typed_data_hash(
         metamask_v4_compat=metamask_v4_compat,
     )
     await typed_data_envelope.collect_types()
-    from ..sign_typed_data import show_eip712_warning
-
     if not device.is_turbomode_enabled():
         await show_eip712_warning(ctx, primary_type)
-        await confirm_domain(ctx, typed_data_envelope)
-
-    domain_separator = await typed_data_envelope.hash_struct(
-        primary_type="EIP712Domain",
-        member_path=[0],
-        show_data=False,
-        parent_objects=["EIP712Domain"],
-    )
+        domain_separator = await confirm_domain(ctx, typed_data_envelope)
+    else:
+        domain_separator = await typed_data_envelope.hash_struct(
+            primary_type="EIP712Domain",
+            member_path=[0],
+            show_data=False,
+            parent_objects=["EIP712Domain"],
+        )
 
     # Setting the primary_type to "EIP712Domain" is technically in spec
     # In this case, we ignore the "message" part and only use the "domain" part
@@ -196,13 +204,16 @@ class TypedDataEnvelope:
 
     async def collect_types(self) -> None:
         """Aggregate type collection process for both domain and message data."""
-        await self._collect_types("EIP712Domain")
-        await self._collect_types(self.primary_type)
+        await self._collect_types("EIP712Domain", is_domain=True)
+        if self.primary_type not in self.types:
+            await self._collect_types(self.primary_type)
 
-    async def _collect_types(self, type_name: str) -> None:
+    async def _collect_types(self, type_name: str, is_domain: bool = False) -> None:
         """Recursively collect types from the client."""
         req = EthereumTypedDataStructRequest(name=type_name)
         current_type = await self.ctx.call(req, EthereumTypedDataStructAck)
+        if is_domain:
+            validate_domain_members(current_type.members)
         self.types[type_name] = current_type
         for member in current_type.members:
             member_type = member.type
@@ -213,7 +224,9 @@ class TypedDataEnvelope:
                 member_type.data_type == EthereumDataType.STRUCT
                 and member_type.struct_name not in self.types
             ):
-                await self._collect_types(_require_struct_name(member_type))
+                await self._collect_types(
+                    _require_struct_name(member_type), is_domain=is_domain
+                )
 
     async def hash_struct(
         self,
@@ -221,6 +234,7 @@ class TypedDataEnvelope:
         member_path: list[int],
         show_data: bool,
         parent_objects: list[str],
+        domain_values: dict[str, bytes] | None = None,
     ) -> bytes:
         """Generate a hash representation of the whole struct."""
         w = get_hash_writer()
@@ -231,6 +245,7 @@ class TypedDataEnvelope:
             member_path=member_path,
             show_data=show_data,
             parent_objects=parent_objects,
+            domain_values=domain_values,
         )
         return w.get_digest()
 
@@ -290,6 +305,7 @@ class TypedDataEnvelope:
         member_path: list[int],
         show_data: bool,
         parent_objects: list[str],
+        domain_values: dict[str, bytes] | None = None,
     ) -> None:
         """
         Gradually fetch data from client and encode the whole struct.
@@ -300,6 +316,8 @@ class TypedDataEnvelope:
         Each encoded member value is exactly 32-byte long.
         """
         type_members = self.types[primary_type].members
+        show_full_domain = show_data and parent_objects[0] == "EIP712Domain"
+
         member_value_path = member_path + [0]
         current_parent_objects = parent_objects + [""]
         for member_index, member in enumerate(type_members):
@@ -312,7 +330,12 @@ class TypedDataEnvelope:
                 struct_name = _require_struct_name(field_type)
                 current_parent_objects[-1] = field_name
 
-                if show_data:
+                if show_full_domain:
+                    await confirm_domain_container(
+                        self.ctx, current_parent_objects, struct_name
+                    )
+                    show_struct = True
+                elif show_data:
                     show_struct = await should_show_struct(
                         ctx=self.ctx,
                         description=struct_name,
@@ -340,7 +363,14 @@ class TypedDataEnvelope:
                 entry_type = _require_entry_type(field_type)
                 current_parent_objects[-1] = field_name
 
-                if show_data:
+                if show_full_domain:
+                    await confirm_domain_container(
+                        self.ctx,
+                        current_parent_objects,
+                        f"{get_type_name_onekey(field_type)} ({array_size})",
+                    )
+                    show_array = True
+                elif show_data:
                     show_array = await should_show_array(
                         ctx=self.ctx,
                         parent_objects=current_parent_objects,
@@ -357,6 +387,9 @@ class TypedDataEnvelope:
                     # TODO: we do not support arrays of arrays, check if we should
                     if entry_type.data_type == EthereumDataType.STRUCT:
                         struct_name = _require_struct_name(entry_type)
+                        array_item_objects = current_parent_objects
+                        if show_full_domain:
+                            array_item_objects = parent_objects + [f"{field_name}[{i}]"]
                         # Metamask V4 implementation has a bug, that causes the
                         # behavior of structs in array be different from SPEC
                         # Explanation at https://github.com/MetaMask/eth-sig-util/pull/107
@@ -367,7 +400,7 @@ class TypedDataEnvelope:
                                 primary_type=struct_name,
                                 member_path=el_member_path,
                                 show_data=show_array,
-                                parent_objects=current_parent_objects,
+                                parent_objects=array_item_objects,
                             )
                             arr_w.extend(res)
                         else:
@@ -376,7 +409,7 @@ class TypedDataEnvelope:
                                 primary_type=struct_name,
                                 member_path=el_member_path,
                                 show_data=show_array,
-                                parent_objects=current_parent_objects,
+                                parent_objects=array_item_objects,
                             )
                     else:
                         value = await get_value(self.ctx, entry_type, el_member_path)
@@ -394,6 +427,8 @@ class TypedDataEnvelope:
             else:
                 value = await get_value(self.ctx, field_type, member_value_path)
                 encode_field(w, field_type, value)
+                if domain_values is not None:
+                    domain_values[field_name] = value
                 if show_data:
                     await confirm_typed_value_onekey(
                         ctx=self.ctx,
@@ -570,35 +605,3 @@ async def get_value(
     validate_value(field=field, value=value)
 
     return value
-
-
-async def get_name_and_version_for_domain(
-    ctx: Context, typed_data_envelope: TypedDataEnvelope
-) -> tuple[bytes, bytes]:
-    domain_name = b"unknown"
-    domain_version = b"unknown"
-
-    domain_members = typed_data_envelope.types["EIP712Domain"].members
-    member_value_path = [0, 0]
-    for member_index, member in enumerate(domain_members):
-        member_value_path[-1] = member_index
-        if member.name == "name":
-            domain_name = await get_value(ctx, member.type, member_value_path)
-        elif member.name == "version":
-            domain_version = await get_value(ctx, member.type, member_value_path)
-
-    return domain_name, domain_version
-
-
-async def confirm_domain(ctx: Context, typed_data_envelope: TypedDataEnvelope) -> None:
-    eip712_domain = {}
-    domain_members = typed_data_envelope.types["EIP712Domain"].members
-    member_value_path = [0, 0]
-    for member_index, member in enumerate(domain_members):
-        member_value_path[-1] = member_index
-        value = await get_value(ctx, member.type, member_value_path)
-        eip712_domain[member.name] = value
-    from ..layout import confirm_domain
-
-    if eip712_domain:
-        await confirm_domain(ctx, eip712_domain)

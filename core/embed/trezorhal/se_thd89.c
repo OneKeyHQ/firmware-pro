@@ -1045,85 +1045,6 @@ int se_get_version(uint8_t addr, char *ver, uint16_t in_len) {
   return _se_get_ver_info(addr, 0x00, (uint8_t *)ver, in_len);
 }
 
-static secbool se_parse_version_component(const char **cursor,
-                                          uint8_t *component) {
-  uint16_t value = 0;
-  bool has_digit = false;
-
-  while (**cursor >= '0' && **cursor <= '9') {
-    value = value * 10U + (uint8_t)(**cursor - '0');
-    if (value > UINT8_MAX) {
-      return secfalse;
-    }
-    has_digit = true;
-    (*cursor)++;
-  }
-  if (!has_digit) {
-    return secfalse;
-  }
-  *component = (uint8_t)value;
-  return sectrue;
-}
-
-static secbool se_version_is_at_least(const char *version,
-                                      uint8_t required_major,
-                                      uint8_t required_minor,
-                                      uint8_t required_patch) {
-  uint8_t components[4] = {0};
-  const char *cursor = version;
-
-  if (cursor == NULL) {
-    return secfalse;
-  }
-  for (uint8_t index = 0; index < 4; index++) {
-    if (se_parse_version_component(&cursor, &components[index]) != sectrue) {
-      return secfalse;
-    }
-    if (*cursor == '\0') {
-      if (index < 2) {
-        return secfalse;
-      }
-      break;
-    }
-    if (*cursor != '.' || index == 3) {
-      return secfalse;
-    }
-    cursor++;
-  }
-  if (components[0] != required_major) {
-    return sectrue * (components[0] > required_major);
-  }
-  if (components[1] != required_minor) {
-    return sectrue * (components[1] > required_minor);
-  }
-  return sectrue * (components[2] >= required_patch);
-}
-
-secbool se_all_versions_at_least(uint8_t required_major, uint8_t required_minor,
-                                 uint8_t required_patch) {
-  static const uint8_t addresses[] = {
-      THD89_1ST_ADDRESS,
-      THD89_2ND_ADDRESS,
-      THD89_3RD_ADDRESS,
-      THD89_4TH_ADDRESS,
-  };
-
-  for (size_t i = 0; i < sizeof(addresses); i++) {
-    char version[16] = {0};
-    int version_len =
-        se_get_version(addresses[i], version, sizeof(version) - 1U);
-    if (version_len <= 0 || version_len >= (int)sizeof(version)) {
-      return secfalse;
-    }
-    version[version_len] = '\0';
-    if (se_version_is_at_least(version, required_major, required_minor,
-                               required_patch) != sectrue) {
-      return secfalse;
-    }
-  }
-  return sectrue;
-}
-
 int se_get_build_id(uint8_t addr, char *build_id, uint16_t in_len) {
   return _se_get_ver_info(addr, 0x01, (uint8_t *)build_id, in_len);
 }
@@ -1487,34 +1408,58 @@ secbool se_has_cerrificate(void) {
 }
 
 secbool se_sign_message(uint8_t *msg, uint32_t msg_len, uint8_t *signature) {
-  uint8_t sign[37] = {0x00, 0xF5, 0x00, 0x03, 0x20};
   uint16_t signature_len = 64;
 
   SHA256_CTX ctx = {0};
   uint8_t result[32] = {0};
 
+  if (signature == NULL ||
+      (!se_session_init && _se_sync_session_key() != sectrue)) {
+    if (signature != NULL) {
+      memzero(signature, 64);
+    }
+    return secfalse;
+  }
+
   sha256_Init(&ctx);
   sha256_Update(&ctx, msg, msg_len);
   sha256_Final(&ctx, result);
 
-  memcpy(sign + 5, result, 32);
-  return thd89_transmit(sign, sizeof(sign), signature, &signature_len);
+  if (!se_transmit_mac(0xF5, 0x00, 0x03, result, sizeof(result), signature,
+                       &signature_len) ||
+      signature_len != 64) {
+    memzero(signature, 64);
+    return secfalse;
+  }
+  return sectrue;
 }
 
 secbool se_sign_message_with_write_key(uint8_t *msg, uint32_t msg_len,
                                        uint8_t *signature) {
-  uint8_t sign[37] = {0x00, 0xF5, 0x00, 0x04, 0x20};
   uint16_t signature_len = 64;
 
   SHA256_CTX ctx = {0};
   uint8_t result[32] = {0};
 
+  if (signature == NULL ||
+      (!se_session_init && _se_sync_session_key() != sectrue)) {
+    if (signature != NULL) {
+      memzero(signature, 64);
+    }
+    return secfalse;
+  }
+
   sha256_Init(&ctx);
   sha256_Update(&ctx, msg, msg_len);
   sha256_Final(&ctx, result);
 
-  memcpy(sign + 5, result, 32);
-  return thd89_transmit(sign, sizeof(sign), signature, &signature_len);
+  if (!se_transmit_mac(0xF5, 0x00, 0x04, result, sizeof(result), signature,
+                       &signature_len) ||
+      signature_len != 64) {
+    memzero(signature, 64);
+    return secfalse;
+  }
+  return sectrue;
 }
 
 secbool se_set_private_key_extern(uint8_t key[32]) {
@@ -1679,9 +1624,13 @@ static secbool se_fp_verifyPin(const char *pin) {
 }
 static void reset_storage_and_restart(void) {
   error_pin_max_prompt();
-  se_reset_storage();
+  secbool reset_result = se_reset_storage();
   se_reset_se();
   se_fp_reset_se();
+  if (reset_result != sectrue) {
+    error_reset("Failed to erase storage.", NULL, NULL, NULL);
+    return;
+  }
   hal_delay(5000);
   restart();
 }
@@ -2336,77 +2285,38 @@ static int _se_ed25519_send_msg(uint8_t ins, uint8_t type, const uint8_t *msg,
   return 0;
 }
 
-static int _se_ed25519_sign_digest(uint8_t type, uint8_t *sig) {
-  uint16_t resp_len = 64;
-  if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x08, &type, 1, sig, &resp_len)) {
+static int se_ed25519_sign_message(const uint8_t *msg, uint16_t msg_len,
+                                   uint8_t type, uint8_t mode, uint8_t *sig) {
+  uint8_t resp[64];
+  uint16_t resp_len = sizeof(resp);
+  if (msg_len > SE_DATA_MAX_LEN) {
+    if (_se_ed25519_send_msg(SE_INS_HASHR, type, msg, msg_len) != 0 ||
+        _se_ed25519_send_msg(SE_INS_HASHRAM, type, msg, msg_len) != 0) {
+      return -1;
+    }
+    mode = 0x08;
+    msg = &type;
+    msg_len = 1;
+  }
+  if (se_transmit_mac(SE_INS_SIGN, 0x00, mode, (uint8_t *)msg, msg_len, resp,
+                      &resp_len) != sectrue ||
+      resp_len != sizeof(resp)) {
     return -1;
   }
-  return 0;
-}
-
-static int se_ed25519_sign_digest(const uint8_t *msg, uint16_t msg_len,
-                                  uint8_t type, uint8_t *sig) {
-  if (_se_ed25519_send_msg(SE_INS_HASHR, type, msg, msg_len) != 0) {
-    return -1;
-  }
-  if (_se_ed25519_send_msg(SE_INS_HASHRAM, type, msg, msg_len) != 0) {
-    return -1;
-  }
-  if (!_se_ed25519_sign_digest(type, sig)) {
-    return -1;
-  }
+  memcpy(sig, resp, sizeof(resp));
   return 0;
 }
 
 int se_ed25519_sign(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_DEFAULT, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x02, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_DEFAULT, 0x02, sig);
 }
 
 int se_ed25519_sign_ext(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_EXT, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x03, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_EXT, 0x03, sig);
 }
 
 int se_ed25519_sign_keccak(const uint8_t *msg, uint16_t msg_len, uint8_t *sig) {
-  uint8_t resp[64];
-  uint16_t resp_len = sizeof(resp);
-  if (msg_len > SE_DATA_MAX_LEN) {
-    if (!se_ed25519_sign_digest(msg, msg_len, ED25519_HASH_KECCAK, resp)) {
-      return -1;
-    }
-  } else {
-    if (!se_transmit_mac(SE_INS_SIGN, 0x00, 0x04, (uint8_t *)msg, msg_len, resp,
-                         &resp_len)) {
-      return -1;
-    }
-  }
-  memcpy(sig, resp, resp_len);
-  return 0;
+  return se_ed25519_sign_message(msg, msg_len, ED25519_HASH_KECCAK, 0x04, sig);
 }
 
 secbool se_get_session_seed_state(uint8_t *state) {

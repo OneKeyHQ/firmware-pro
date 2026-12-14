@@ -1,5 +1,6 @@
 from trezor import wire
 from trezor.crypto import bip32
+from trezor.crypto.curve import bip340
 from trezor.crypto.hashlib import sha256
 from trezor.messages import HDNodeType, MultisigRedeemScriptType
 from trezor.utils import HashWriter
@@ -48,6 +49,17 @@ def validate_multisig(multisig: MultisigRedeemScriptType) -> None:
             raise wire.DataError("Cannot perform hardened derivation from XPUB")
 
 
+def multisig_uses_single_path(multisig: MultisigRedeemScriptType) -> bool:
+    if multisig.nodes:
+        return True
+
+    if not multisig.pubkeys:
+        return False
+
+    path = multisig.pubkeys[0].address_n
+    return all(hd.address_n == path for hd in multisig.pubkeys)
+
+
 def multisig_pubkey_index(multisig: MultisigRedeemScriptType, pubkey: bytes) -> int:
     validate_multisig(multisig)
     if multisig.nodes:
@@ -71,7 +83,12 @@ def multisig_get_pubkey(n: HDNodeType, p: paths.Bip32Path) -> bytes:
     )
     for i in p:
         node.derive(i, True)
-    return node.public_key()
+    pubkey = node.public_key()
+    if not p and (
+        pubkey[0] not in (0x02, 0x03) or not bip340.verify_publickey(pubkey[1:])
+    ):
+        raise wire.DataError("Invalid multisig public key")
+    return pubkey
 
 
 def multisig_get_pubkeys(multisig: MultisigRedeemScriptType) -> list[bytes]:

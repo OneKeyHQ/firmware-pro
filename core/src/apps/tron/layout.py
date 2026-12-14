@@ -55,6 +55,29 @@ def check_provider(ctx: Context, to: str) -> bool:
     return bool(provider)
 
 
+async def require_confirm_trc10(
+    ctx: Context,
+    from_address: str,
+    contract_address: str,
+    asset_id: int,
+    amount: int,
+) -> None:
+    from trezor.ui.layouts import confirm_properties
+
+    await confirm_properties(
+        ctx,
+        "tron_trc10",
+        "TRC10",
+        (
+            (_(i18n_keys.LIST_KEY__FROM__COLON), from_address),
+            (_(i18n_keys.LIST_KEY__CONTRACT__COLON), contract_address),
+            (_(i18n_keys.LIST_KEY__ASSET_ID__COLON), str(asset_id)),
+            (_(i18n_keys.LIST_KEY__AMOUNT_BASE_UNITS_COLON), str(amount)),
+        ),
+        br_code=ButtonRequestType.SignTx,
+    )
+
+
 async def require_confirm_unknown_token(ctx: Context, contract_address: str) -> None:
     await confirm_address(
         ctx,
@@ -204,6 +227,7 @@ def require_confirm_delegate(
     balance: int | None = None,
     receiver_address: str | None = None,
     lock: bool | None = None,
+    lock_period: int | None = None,
 ) -> Awaitable[None]:
     from trezor.ui.layouts.lvgl import confirm_tron_delegate
 
@@ -221,7 +245,16 @@ def require_confirm_delegate(
         format_amount_trx(balance, None) if balance is not None else None,
         receiver_address,
         str(lock) if lock is not None else None,
+        _format_lock_period(lock, lock_period),
     )
+
+
+def _format_lock_period(lock: bool | None, lock_period: int | None) -> str | None:
+    if not lock:
+        return None
+    if lock_period:
+        return _(i18n_keys.LIST_VALUE__STR_BLOCKS).format(lock_period)
+    return _(i18n_keys.LIST_VALUE__NETWORK_DEFAULT)
 
 
 def require_confirm_undelegate(

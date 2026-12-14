@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
 from trezor.crypto import bip32
-from trezor.enums import InputScriptType
+from trezor.enums import ButtonRequestType, InputScriptType
 from trezor.lvglui.scrs import lv
 from trezor.messages import Address
-from trezor.ui.layouts import show_address
+from trezor.ui.layouts import confirm_action, show_address
 
 from apps.common.address_mac import get_address_mac
 from apps.common.paths import address_n_to_str, validate_path
@@ -37,6 +37,10 @@ def _get_xpubs(
         result.append(node.serialize_public(xpub_magic))
 
     return result
+
+
+def _format_relative_path(address_n: list[int]) -> str:
+    return "." + address_n_to_str(address_n)[1:]
 
 
 @with_keychain
@@ -101,8 +105,29 @@ async def get_address(
         if msg.multisig:
             if msg.multisig.nodes:
                 pubnodes = msg.multisig.nodes
+                xpub_paths = [_format_relative_path(msg.multisig.address_n)] * len(
+                    pubnodes
+                )
             else:
                 pubnodes = [hd.node for hd in msg.multisig.pubkeys]
+                xpub_paths = [
+                    _format_relative_path(hd.address_n) for hd in msg.multisig.pubkeys
+                ]
+                if any(
+                    hd.address_n != msg.multisig.pubkeys[0].address_n
+                    for hd in msg.multisig.pubkeys[1:]
+                ):
+                    await confirm_action(
+                        ctx,
+                        "multisig_paths",
+                        title="Different cosigner paths",
+                        description=(
+                            "This multisig wallet uses different paths for its cosigners. "
+                            "Save the complete wallet descriptor and every path to recover it."
+                        ),
+                        primary_color=ctx.primary_color,
+                        br_code=ButtonRequestType.Address,
+                    )
             multisig_index = multisig_pubkey_index(msg.multisig, node.public_key())
 
             title = _(i18n_keys.TITLE__STR_MULTISIG_ADDRESS_STR_OF_STR).format(
@@ -115,6 +140,7 @@ async def get_address(
                 title=title,
                 multisig_index=multisig_index,
                 xpubs=_get_xpubs(coin, multisig_xpub_magic, pubnodes),
+                xpub_paths=xpub_paths,
                 address_n=path,
                 network=coin.coin_name,
             )

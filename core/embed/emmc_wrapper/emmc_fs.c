@@ -189,17 +189,22 @@ FRESULT emmc_fs_f_stat(const TCHAR* path_buff, FILINFO* fno)
 
     FRESULT fresult;
 
-    // check if it's volume root
-    if ( ':' == path_buff[strlen(path_buff) - 1] )
+    if ( path_buff == NULL || path_buff[0] == '\0' )
     {
-        // wipe FILINFO to zero as f_stat won't work on root folder
+        fresult = FR_INVALID_NAME;
+    }
+    // check if it's volume root
+    else if ( strcmp(path_buff, "0:") == 0 || strcmp(path_buff, "1:") == 0 )
+    {
+        // wipe and fill FILINFO as f_stat won't work on root folder
         if ( fno != NULL )
+        {
             memset(fno, 0x00, sizeof(FILINFO));
-        // fill FILINFO by our own
-        // copy over path
-        memcpy(fno->fname, path_buff, 2);
-        // root must be a directory
-        fno->fattrib |= AM_DIR;
+            // copy over path
+            memcpy(fno->fname, path_buff, 2);
+            // root must be a directory
+            fno->fattrib |= AM_DIR;
+        }
         // root must exist, return true
         fresult = FR_OK;
     }
@@ -252,8 +257,10 @@ bool emmc_fs_path_info(const char* path_buff, EMMC_PATH_INFO* file_info)
     // status update
     OKEMMC_DBG_STATUS_SETUP();
 
-    if ( !emmc_wrapper_status.is_inited )
+    if ( !emmc_wrapper_status.is_inited || file_info == NULL )
         return false;
+
+    memset(file_info, 0x00, sizeof(*file_info));
 
     // get info
     FILINFO finfo;
@@ -269,7 +276,7 @@ bool emmc_fs_path_info(const char* path_buff, EMMC_PATH_INFO* file_info)
         file_info->size = finfo.fsize;
         file_info->date.year = (finfo.fdate >> 9) + 1980;
         file_info->date.month = (finfo.fdate >> 5) & 15;
-        file_info->date.month = finfo.fdate & 31;
+        file_info->date.day = finfo.fdate & 31;
         file_info->time.hour = (finfo.ftime >> 11);
         file_info->time.minute = (finfo.ftime >> 5) & 63;
         file_info->time.second = finfo.ftime & 31;
@@ -289,9 +296,57 @@ bool emmc_fs_path_info(const char* path_buff, EMMC_PATH_INFO* file_info)
     return false;
 }
 
+// directory paths include a trailing NUL in addition to the FatFs maximum name.
+#define EMMC_FS_PATH_CAPACITY (FF_MAX_LFN + 1)
+#define EMMC_FS_MAX_DIR_DEPTH 16
+
+static size_t emmc_fs_path_len(const char* path)
+{
+    size_t len = 0;
+    while ( len < EMMC_FS_PATH_CAPACITY && path[len] != '\0' )
+        len++;
+    return len;
+}
+
+static bool emmc_fs_path_copy(char* destination, const char* source)
+{
+    size_t source_len = emmc_fs_path_len(source);
+    if ( source_len == 0 || source_len == EMMC_FS_PATH_CAPACITY )
+        return false;
+
+    memcpy(destination, source, source_len + 1);
+    return true;
+}
+
+static bool emmc_fs_path_append(char* path, size_t path_len, bool add_separator, const char* child)
+{
+    size_t child_len = emmc_fs_path_len(child);
+    size_t separator_len = add_separator ? 1 : 0;
+    if ( child_len == EMMC_FS_PATH_CAPACITY || path_len + separator_len + child_len >= EMMC_FS_PATH_CAPACITY )
+        return false;
+
+    if ( add_separator )
+        path[path_len++] = '/';
+    memcpy(&path[path_len], child, child_len + 1);
+    return true;
+}
+
+static bool emmc_fs_dir_result_ok(FRESULT result, const char* call)
+{
+    strncpy(emmc_wrapper_status.ff_call, call, sizeof(emmc_wrapper_status.ff_call));
+    emmc_wrapper_status.ff_result = result;
+    return result == FR_OK;
+}
+
+static bool emmc_fs_dir_close_on_failure(DIR* dir)
+{
+    f_closedir(dir);
+    return false;
+}
+
 // permission
 
-bool emmc_fs_fix_permission_internal(char* path_buff_internal)
+static bool emmc_fs_fix_permission_internal(char* path_buff_internal, uint32_t depth, bool apply)
 {
     // status update
     OKEMMC_DBG_STATUS_SETUP();
@@ -304,40 +359,62 @@ bool emmc_fs_fix_permission_internal(char* path_buff_internal)
         return false;
 
     // open and walk through
-    ExecuteCheck_OKEMMC_SIMPLE(f_opendir(&dir, path_buff_internal));
-    int i = strlen(path_buff_internal);
+    if ( !emmc_fs_dir_result_ok(f_opendir(&dir, path_buff_internal), "f_opendir") )
+        return false;
+    size_t i = strlen(path_buff_internal);
     for ( ;; )
     {
         // read next file
-        ExecuteCheck_OKEMMC_SIMPLE(f_readdir(&dir, &finfo));
+        if ( !emmc_fs_dir_result_ok(f_readdir(&dir, &finfo), "f_readdir") )
+            return emmc_fs_dir_close_on_failure(&dir);
 
         // if empty, no more files
         if ( finfo.fname[0] == 0 )
             break;
 
         // if current dir, skip
-        if ( (strcmp(finfo.fname, ".") == 0) )
+        if ( strcmp(finfo.fname, ".") == 0 || strcmp(finfo.fname, "..") == 0 )
             continue;
 
         // get full path
-        path_buff_internal[i] = '/';
-        strcpy(&path_buff_internal[i + 1], finfo.fname);
+        if ( !emmc_fs_path_append(path_buff_internal, i, i != 2, finfo.fname) )
+        {
+            emmc_fs_dbgex_set("path length overflow");
+            return emmc_fs_dir_close_on_failure(&dir);
+        }
 
         // remove all attribute
-        ExecuteCheck_OKEMMC_SIMPLE(f_chmod(path_buff_internal, 0, AM_RDO | AM_HID | AM_SYS | AM_ARC));
+        if ( apply && !emmc_fs_dir_result_ok(
+                          f_chmod(path_buff_internal, 0, AM_RDO | AM_HID | AM_SYS | AM_ARC), "f_chmod"
+                      ) )
+        {
+            path_buff_internal[i] = '\0';
+            return emmc_fs_dir_close_on_failure(&dir);
+        }
 
         // if is dir
         if ( finfo.fattrib & AM_DIR )
         {
             // self invoke
-            if ( !emmc_fs_fix_permission_internal(path_buff_internal) )
-                return false;
+            // Root is depth zero, and only 16 child directories may be entered.
+            if ( depth >= EMMC_FS_MAX_DIR_DEPTH )
+            {
+                path_buff_internal[i] = '\0';
+                emmc_fs_dbgex_set("directory depth overflow");
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
+            if ( !emmc_fs_fix_permission_internal(path_buff_internal, depth + 1, apply) )
+            {
+                path_buff_internal[i] = '\0';
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
         }
 
         // reset path
         path_buff_internal[i] = '\0';
     }
-    ExecuteCheck_OKEMMC_SIMPLE(f_closedir(&dir));
+    if ( !emmc_fs_dir_result_ok(f_closedir(&dir), "f_closedir") )
+        return false;
 
     // no error, all done
     return true;
@@ -351,24 +428,28 @@ bool emmc_fs_fix_permission(bool onekey_data, bool user_data)
     if ( !emmc_wrapper_status.is_inited )
         return false;
 
-    bool result = true;
-    char path_buff_internal[FF_MAX_LFN];
+    if ( (onekey_data && !emmc_wrapper_status.is_mounted_onekey_data) ||
+         (user_data && !emmc_wrapper_status.is_mounted_user_data) )
+        return false;
 
-    if ( onekey_data )
+    // Check both trees before changing attributes on either volume.
+    char path[EMMC_FS_PATH_CAPACITY];
+    for ( int pass = 0; pass < 2; pass++ )
     {
-        if ( !emmc_wrapper_status.is_mounted_onekey_data )
-            return false;
-        strcpy(path_buff_internal, "0:");
-        result &= emmc_fs_fix_permission_internal(path_buff_internal);
+        if ( onekey_data )
+        {
+            strcpy(path, "0:");
+            if ( !emmc_fs_fix_permission_internal(path, 0, pass != 0) )
+                return false;
+        }
+        if ( user_data )
+        {
+            strcpy(path, "1:");
+            if ( !emmc_fs_fix_permission_internal(path, 0, pass != 0) )
+                return false;
+        }
     }
-    if ( user_data )
-    {
-        if ( !emmc_wrapper_status.is_mounted_user_data )
-            return false;
-        strcpy(path_buff_internal, "1:");
-        result &= emmc_fs_fix_permission_internal(path_buff_internal);
-    }
-    return result;
+    return true;
 }
 
 // file
@@ -459,12 +540,18 @@ bool emmc_fs_file_write(
     // for "touch" file, all three params must be set to NULL and zero
     if ( !(offset == 0 && buff == NULL && target_len == 0 && processed_len == NULL) )
     {
-        // seek
-        ExecuteCheck_OKEMMC_SIMPLE(f_lseek(&fhandle, offset));
-        // write
-        ExecuteCheck_OKEMMC_SIMPLE(f_write(&fhandle, buff, target_len, (UINT*)processed_len));
-        // flush (not needed as f_close should flush the buffer)
-        // ExecuteCheck_OKEMMC_SIMPLE(f_sync(&fhandle));
+        // FatFs always requires a byte counter, even when our caller does not.
+        UINT written = 0;
+        ExecuteCheck_OKEMMC_ADVANCED(f_lseek(&fhandle, offset), EC_res == FR_OK, {
+            f_close(&fhandle);
+            return false;
+        });
+        ExecuteCheck_OKEMMC_ADVANCED(f_write(&fhandle, buff, target_len, &written), EC_res == FR_OK, {
+            f_close(&fhandle);
+            return false;
+        });
+        if ( processed_len )
+            *processed_len = written;
     }
 
     // close
@@ -524,7 +611,7 @@ bool emmc_fs_file_delete(const char* path_buff)
 
 bool emmc_fs_dir_list_internal(
     char* path_buff_internal, char* list_subdirs_buff, uint32_t list_subdirs_len, char* list_files_buff,
-    uint32_t list_files_len
+    uint32_t list_files_len, uint32_t depth
 )
 {
     emmc_fs_dbgex_clr();
@@ -542,39 +629,40 @@ bool emmc_fs_dir_list_internal(
     emmc_fs_dbgex_set("path exits");
 
     // open and walk through
-    ExecuteCheck_OKEMMC_SIMPLE(f_opendir(&dir, path_buff_internal));
+    if ( !emmc_fs_dir_result_ok(f_opendir(&dir, path_buff_internal), "f_opendir") )
+        return false;
     emmc_fs_dbgex_set("opendir");
-    int i = strlen(path_buff_internal);
+    size_t i = strlen(path_buff_internal);
     for ( ;; )
     {
         // read next file
-        ExecuteCheck_OKEMMC_SIMPLE(f_readdir(&dir, &finfo));
+        if ( !emmc_fs_dir_result_ok(f_readdir(&dir, &finfo), "f_readdir") )
+            return emmc_fs_dir_close_on_failure(&dir);
 
         // if empty, no more files
         if ( finfo.fname[0] == 0 )
             break;
 
         // if current dir, skip
-        if ( (strcmp(finfo.fname, ".") == 0) )
+        if ( strcmp(finfo.fname, ".") == 0 || strcmp(finfo.fname, "..") == 0 )
             continue;
 
         // get full path
-        if ( i == 2 )
-            strcpy(&path_buff_internal[i], finfo.fname);
-        else
+        if ( !emmc_fs_path_append(path_buff_internal, i, i != 2, finfo.fname) )
         {
-            path_buff_internal[i] = '/';
-            strcpy(&path_buff_internal[i + 1], finfo.fname);
+            emmc_fs_dbgex_set("path length overflow");
+            return emmc_fs_dir_close_on_failure(&dir);
         }
 
         // if is dir
         if ( finfo.fattrib & AM_DIR )
         {
             // check length
-            if ( (strlen(list_subdirs_buff) + strlen(path_buff_internal) + 1) >= list_subdirs_len )
+            if ( strlen(list_subdirs_buff) + strlen(path_buff_internal) + 2 > list_subdirs_len )
             {
+                path_buff_internal[i] = '\0';
                 emmc_fs_dbgex_set("list_subdirs_len overflow");
-                return false;
+                return emmc_fs_dir_close_on_failure(&dir);
             }
 
             // append to the list
@@ -582,18 +670,30 @@ bool emmc_fs_dir_list_internal(
             // use \n as seprater
             strcat(list_subdirs_buff, "\n");
             // self invoke
+            // Root is depth zero, and only 16 child directories may be entered.
+            if ( depth >= EMMC_FS_MAX_DIR_DEPTH )
+            {
+                path_buff_internal[i] = '\0';
+                emmc_fs_dbgex_set("directory depth overflow");
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
             if ( !emmc_fs_dir_list_internal(
-                     path_buff_internal, list_subdirs_buff, list_subdirs_len, list_files_buff, list_files_len
+                     path_buff_internal, list_subdirs_buff, list_subdirs_len, list_files_buff, list_files_len,
+                     depth + 1
                  ) )
-                return false;
+            {
+                path_buff_internal[i] = '\0';
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
         }
         else
         {
             // check length
-            if ( (strlen(list_files_buff) + strlen(path_buff_internal) + 1) >= list_files_len )
+            if ( strlen(list_files_buff) + strlen(path_buff_internal) + 2 > list_files_len )
             {
+                path_buff_internal[i] = '\0';
                 emmc_fs_dbgex_set("list_files_len overflow");
-                return false;
+                return emmc_fs_dir_close_on_failure(&dir);
             }
 
             // append to the list
@@ -605,7 +705,8 @@ bool emmc_fs_dir_list_internal(
         // reset path
         path_buff_internal[i] = '\0';
     }
-    ExecuteCheck_OKEMMC_SIMPLE(f_closedir(&dir));
+    if ( !emmc_fs_dir_result_ok(f_closedir(&dir), "f_closedir") )
+        return false;
 
     // no error, all done
     emmc_fs_dbgex_set("done");
@@ -624,15 +725,16 @@ bool emmc_fs_dir_list(
         return false;
 
     // copy path to non-const buffer
-    char path_buff_internal[FF_MAX_LFN];
-    strncpy(path_buff_internal, path_buff, FF_MAX_LFN);
+    char path_buff_internal[EMMC_FS_PATH_CAPACITY];
+    if ( !emmc_fs_path_copy(path_buff_internal, path_buff) || list_subdirs_len == 0 || list_files_len == 0 )
+        return false;
 
     // clear buffers
     memset(list_subdirs_buff, '\0', list_subdirs_len);
     memset(list_files_buff, '\0', list_files_len);
 
     return emmc_fs_dir_list_internal(
-        path_buff_internal, list_subdirs_buff, list_subdirs_len, list_files_buff, list_files_len
+        path_buff_internal, list_subdirs_buff, list_subdirs_len, list_files_buff, list_files_len, 0
     );
 }
 
@@ -677,11 +779,31 @@ bool emmc_fs_dir_make(const char* path_buff)
     // vars
     char* token;
 
-    char path_buff_creating[FF_MAX_LFN];
-    memset(path_buff_creating, '\0', FF_MAX_LFN);
+    char path_buff_creating[EMMC_FS_PATH_CAPACITY];
+    memset(path_buff_creating, '\0', sizeof(path_buff_creating));
 
-    char path_buff_reamining[FF_MAX_LFN];
-    strncpy(path_buff_reamining, path_buff, FF_MAX_LFN);
+    char path_buff_reamining[EMMC_FS_PATH_CAPACITY];
+    if ( !emmc_fs_path_copy(path_buff_reamining, path_buff) )
+        return false;
+
+    // Count FatFs path components before creating any prefix. The volume
+    // designator is not a directory, with or without a slash after it.
+    const char* component = path_buff_reamining;
+    if ( component[1] == ':' )
+        component += 2;
+    uint32_t depth = 0;
+    while ( *component )
+    {
+        component += strspn(component, "/\\");
+        if ( !*component )
+            break;
+        if ( ++depth > EMMC_FS_MAX_DIR_DEPTH )
+        {
+            emmc_fs_dbgex_set("directory depth overflow");
+            return false;
+        }
+        component += strcspn(component, "/\\");
+    }
 
     // create it recursively
     while ( true )
@@ -698,16 +820,16 @@ bool emmc_fs_dir_make(const char* path_buff)
         if ( token == NULL )
             break;
 
-        // append chunk to buffer
-        strncat(path_buff_creating, token, FF_MAX_LFN - strlen(path_buff_creating));
+        // append a separator before each non-root component. f_mkdir does not
+        // accept a trailing separator, so do not add one after the component.
+        size_t path_len = strlen(path_buff_creating);
+        bool add_separator = path_len > 0 && path_buff_creating[path_len - 1] != '/';
+        if ( !emmc_fs_path_append(path_buff_creating, path_len, add_separator, token) )
+            return false;
 
         // create path
         if ( !emmc_fs_dir_create_internal(path_buff_creating) )
             return false;
-
-        // append path seprator, this has to be after the call to f_mkdir
-        // since f_mkdir won't accept path like "0:target_dir/"
-        strcat(path_buff_creating, "/");
     }
 
     // test and make sure target path created
@@ -719,7 +841,7 @@ bool emmc_fs_dir_make(const char* path_buff)
         return false;
 }
 
-bool emmc_fs_dir_delete_internal(char* path_buff_internal)
+static bool emmc_fs_dir_delete_internal(char* path_buff_internal, uint32_t depth, bool remove_entries)
 {
     // status update
     OKEMMC_DBG_STATUS_SETUP();
@@ -748,49 +870,70 @@ bool emmc_fs_dir_delete_internal(char* path_buff_internal)
     }
 
     // open and walk through
-    ExecuteCheck_OKEMMC_SIMPLE(f_opendir(&dir, path_buff_internal));
-    int i = strlen(path_buff_internal);
+    if ( !emmc_fs_dir_result_ok(f_opendir(&dir, path_buff_internal), "f_opendir") )
+        return false;
+    size_t i = strlen(path_buff_internal);
     for ( ;; )
     {
         // read next file
-        ExecuteCheck_OKEMMC_SIMPLE(f_readdir(&dir, &finfo));
+        if ( !emmc_fs_dir_result_ok(f_readdir(&dir, &finfo), "f_readdir") )
+            return emmc_fs_dir_close_on_failure(&dir);
 
         // if empty, no more files
         if ( finfo.fname[0] == 0 )
             break;
 
         // if current dir, skip
-        if ( (strcmp(finfo.fname, ".") == 0) )
+        if ( strcmp(finfo.fname, ".") == 0 || strcmp(finfo.fname, "..") == 0 )
             continue;
 
         // get full path
-        path_buff_internal[i] = '/';
-        strcpy(&path_buff_internal[i + 1], finfo.fname);
+        if ( !emmc_fs_path_append(path_buff_internal, i, true, finfo.fname) )
+            return emmc_fs_dir_close_on_failure(&dir);
 
         // remove readonly attribute
-        ExecuteCheck_OKEMMC_SIMPLE(f_chmod(path_buff_internal, 0, AM_RDO));
+        if ( remove_entries && !emmc_fs_dir_result_ok(f_chmod(path_buff_internal, 0, AM_RDO), "f_chmod") )
+        {
+            path_buff_internal[i] = '\0';
+            return emmc_fs_dir_close_on_failure(&dir);
+        }
 
         // if is dir
         if ( finfo.fattrib & AM_DIR )
         {
             // self invoke
-            if ( !emmc_fs_dir_delete_internal(path_buff_internal) )
-                return false;
+            if ( depth >= EMMC_FS_MAX_DIR_DEPTH )
+            {
+                path_buff_internal[i] = '\0';
+                emmc_fs_dbgex_set("directory depth overflow");
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
+            if ( !emmc_fs_dir_delete_internal(path_buff_internal, depth + 1, remove_entries) )
+            {
+                path_buff_internal[i] = '\0';
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
         }
         // if is file
-        else
+        else if ( remove_entries )
         {
             // delete directly
-            ExecuteCheck_OKEMMC_SIMPLE(f_unlink(path_buff_internal));
+            if ( !emmc_fs_dir_result_ok(f_unlink(path_buff_internal), "f_unlink") )
+            {
+                path_buff_internal[i] = '\0';
+                return emmc_fs_dir_close_on_failure(&dir);
+            }
         }
 
         // reset path
         path_buff_internal[i] = '\0';
     }
-    ExecuteCheck_OKEMMC_SIMPLE(f_closedir(&dir));
+    if ( !emmc_fs_dir_result_ok(f_closedir(&dir), "f_closedir") )
+        return false;
 
     // delete dir
-    ExecuteCheck_OKEMMC_SIMPLE(f_unlink(path_buff_internal));
+    if ( remove_entries && !emmc_fs_dir_result_ok(f_unlink(path_buff_internal), "f_unlink") )
+        return false;
 
     // no error, all done
     return true;
@@ -805,8 +948,11 @@ bool emmc_fs_dir_delete(const char* path_buff)
         return false;
 
     // copy path to non-const buffer
-    char path_buff_internal[FF_MAX_LFN];
-    strncpy(path_buff_internal, path_buff, FF_MAX_LFN);
+    char path_buff_internal[EMMC_FS_PATH_CAPACITY];
+    if ( !emmc_fs_path_copy(path_buff_internal, path_buff) )
+        return false;
 
-    return emmc_fs_dir_delete_internal(path_buff_internal);
+    // Reject pre-existing over-depth or over-length trees before changing attributes or deleting files.
+    return emmc_fs_dir_delete_internal(path_buff_internal, 0, false) &&
+           emmc_fs_dir_delete_internal(path_buff_internal, 0, true);
 }

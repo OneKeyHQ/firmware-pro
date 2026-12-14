@@ -673,6 +673,10 @@ secbool install_firmware(const uint8_t* const buffer, const size_t size,
                 &emmc_fs_processed, false, true);
           },
           {
+            if (emmc_fs_processed == 0) {
+              strncpy(error_msg, "Flash write stalled! (EMMC)", error_msg_len);
+              return secfalse;
+            }
             processed_size += emmc_fs_processed;
             hal_delay(100);  // delay for visual
           },

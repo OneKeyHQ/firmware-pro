@@ -16,6 +16,7 @@ from trezor.ui.layouts import (
     confirm_address,
     confirm_blob,
     confirm_output,
+    confirm_properties,
     confirm_sign_typed_hash,
     confirm_text,
     should_show_approve_details,
@@ -41,6 +42,16 @@ if TYPE_CHECKING:
 
     from trezor.wire import Context
     from trezor.messages import EthereumGnosisSafeTxAck
+
+
+async def confirm_typed_data_signer(ctx: Context, address: str) -> None:
+    await confirm_properties(
+        ctx,
+        "confirm_typed_data_signer",
+        title=_(i18n_keys.TITLE__SIGN_STR_TYPED_DATA).format(ctx.name),
+        props=((_(i18n_keys.LIST_KEY__SOURCE_ADDRESS__COLON), address),),
+        br_code=ButtonRequestType.Other,
+    )
 
 
 def require_confirm_tx(
@@ -154,6 +165,7 @@ async def show_invalid_delegate(ctx: Context) -> None:
 def require_confirm_eip7702(
     ctx: Context,
     authorty_addr: str,
+    recipient: str,
     delegate_addr: str,
     authority_network: str,
     amount: int,
@@ -177,6 +189,7 @@ def require_confirm_eip7702(
         ctx,
         title,
         authorty_addr,
+        recipient,
         delegate_addr if not is_revoke else None,
         format_ethereum_amount(amount, None, chain_id),
         str(nonce),
@@ -206,9 +219,7 @@ def require_confirm_fee(
     fee_max = gas_price * gas_limit
     return confirm_total_ethereum(
         ctx,
-        format_ethereum_amount(
-            spending, token, chain_id, is_nft=True if token_id else False
-        ),
+        format_ethereum_amount(spending, token, chain_id, is_nft=token_id is not None),
         format_ethereum_amount(gas_price, None, chain_id),
         format_ethereum_amount(fee_max, None, chain_id),
         from_address,
@@ -244,9 +255,7 @@ async def require_confirm_eip1559_fee(
     fee_max = max_gas_fee * gas_limit
     await confirm_total_ethereum_eip1559(
         ctx,
-        format_ethereum_amount(
-            spending, token, chain_id, is_nft=True if token_id else False
-        ),
+        format_ethereum_amount(spending, token, chain_id, is_nft=token_id is not None),
         format_ethereum_amount(max_priority_fee, None, chain_id),
         format_ethereum_amount(max_gas_fee, None, chain_id),
         format_ethereum_amount(fee_max, None, chain_id),
@@ -326,7 +335,7 @@ async def require_confirm_eip1559_erc20_approve(
         ctx,
         title,
         format_ethereum_amount(
-            approve_value, token, chain_id, is_nft=True if token_id else False
+            approve_value, token, chain_id, is_nft=token_id is not None
         ),
         format_ethereum_amount(max_priority_fee, None, chain_id),
         format_ethereum_amount(max_gas_fee, None, chain_id),
@@ -371,7 +380,7 @@ async def require_confirm_legacy_erc20_approve(
         ctx,
         title,
         format_ethereum_amount(
-            approve_value, token, chain_id, is_nft=True if token_id else False
+            approve_value, token, chain_id, is_nft=token_id is not None
         ),
         format_ethereum_amount(gas_price, None, chain_id),
         format_ethereum_amount(fee_max, None, chain_id),
@@ -406,17 +415,32 @@ def require_confirm_unknown_token(
     )
 
 
-def require_confirm_data(ctx: Context, data: bytes, data_total: int) -> Awaitable[None]:
+def require_confirm_data(
+    ctx: Context, data: bytes, data_total: int, offset: int | None = None
+) -> Awaitable[None]:
     from trezor.ui.layouts import confirm_data
 
     return confirm_data(
         ctx,
         "confirm_data",
         title=_(i18n_keys.TITLE__VIEW_DATA),
-        description=_(i18n_keys.SUBTITLE__STR_BYTES).format(data_total),
+        description=(
+            f"Bytes {offset + 1}-{offset + len(data)} of {data_total}"
+            if offset is not None
+            else _(i18n_keys.SUBTITLE__STR_BYTES).format(data_total)
+        ),
         data=data,
         br_code=ButtonRequestType.SignTx,
     )
+
+
+async def require_confirm_data_chunks(
+    ctx: Context, data: bytes | bytearray, total: int, offset: int = 0
+) -> None:
+    for start in range(0, len(data), 1024):
+        await require_confirm_data(
+            ctx, bytes(data[start : start + 1024]), total, offset + start
+        )
 
 
 async def confirm_typed_data_final(ctx: Context) -> None:
@@ -459,14 +483,67 @@ def confirm_empty_typed_message(ctx: Context) -> Awaitable[None]:
     )
 
 
+def format_domain_text(text: str) -> str:
+    if not text:
+        return "''"
+    if text == "''":
+        return "\\x27\\x27"
+
+    fragments = []
+    start = 0
+    for index, char in enumerate(text):
+        code = ord(char)
+        # LVGL interprets hashes as formatting. Keep them and literal
+        # backslashes distinguishable from generated escapes.
+        if char == "\\":
+            escaped = "\\\\"
+        elif char == "#" or code < 32 or 127 <= code <= 159:
+            escaped = f"\\x{code:02x}"
+        elif (
+            # Preserve printable ranges with glyphs in all domain fonts.
+            code < 127
+            or 0x00C0 <= code <= 0x00FF  # Latin-1 letters and signs
+            or 0x0410 <= code <= 0x044F  # Cyrillic
+            or code in (0x0401, 0x0451)  # Cyrillic Yo
+            or 0x3041 <= code <= 0x3096  # Hiragana
+            or 0x30A1 <= code <= 0x30FC  # Katakana
+            or 0x4E00 <= code <= 0x9FA5  # Han
+            or 0xAC00 <= code <= 0xD7A3  # Hangul
+        ):
+            continue
+        elif code <= 0xFFFF:
+            escaped = f"\\u{code:04x}"
+        else:
+            escaped = f"\\U{code:08x}"
+        if start < index:
+            fragments.append(text[start:index])
+        fragments.append(escaped)
+        start = index + 1
+
+    if not fragments:
+        return text
+    fragments.append(text[start:])
+    return "".join(fragments)
+
+
+async def confirm_domain_container(
+    ctx: Context, parent_objects: list[str], description: str
+) -> None:
+    await confirm_text(
+        ctx,
+        "confirm_domain_container",
+        title=format_domain_text(".".join(parent_objects)),
+        data=format_domain_text(description),
+        icon=None,
+    )
+
+
 async def confirm_domain(ctx: Context, domain: dict[str, bytes]) -> None:
     domain_name = (
-        decode_typed_data(domain["name"], "string") if domain.get("name") else None
+        format_domain_text(domain["name"].decode()) if "name" in domain else None
     )
     domain_version = (
-        decode_typed_data(domain["version"], "string")
-        if domain.get("version")
-        else None
+        format_domain_text(domain["version"].decode()) if "version" in domain else None
     )
     chain_id = (
         decode_typed_data(domain["chainId"], "uint256")
@@ -479,9 +556,9 @@ async def confirm_domain(ctx: Context, domain: dict[str, bytes]) -> None:
         else None
     )
     salt = decode_typed_data(domain["salt"], "bytes32") if domain.get("salt") else None
-    from trezor.ui.layouts import confirm_domain
+    from trezor.ui.layouts import confirm_domain as confirm_domain_ui
 
-    await confirm_domain(
+    await confirm_domain_ui(
         ctx,
         **{
             "name": domain_name,
@@ -573,6 +650,11 @@ async def confirm_typed_value(
         description = f"{name} ({type_name}):"
 
     data = decode_typed_data(value, type_name)
+    if parent_objects[0] == "EIP712Domain":
+        title = format_domain_text(title)
+        description = format_domain_text(description)
+        if type_name == "string":
+            data = format_domain_text(data)
 
     if field.data_type in (EthereumDataType.ADDRESS, EthereumDataType.BYTES):
         await confirm_blob(
@@ -613,6 +695,11 @@ async def confirm_typed_value_onekey(
         description = f"{name} ({type_name}):"
 
     data = decode_typed_data(value, type_name)
+    if parent_objects[0] == "EIP712Domain":
+        title = format_domain_text(title)
+        description = format_domain_text(description)
+        if type_name == "string":
+            data = format_domain_text(data)
 
     if field.data_type in (
         EthereumDataTypeOneKey.ADDRESS,

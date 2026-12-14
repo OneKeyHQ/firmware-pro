@@ -95,8 +95,8 @@ static void cardano_ed25519_tweak_bits(uint8_t private_key[32]) {
 }
 
 int hdnode_private_ckd_cardano(HDNode *inout, uint32_t index) {
-  if (inout->curve != &ed25519_cardano_info ||
-      inout->curve != &ed25519_cardano_ledger_info ||
+  if (inout->curve != &ed25519_cardano_info &&
+      inout->curve != &ed25519_cardano_ledger_info &&
       inout->curve != &ed25519_cardano_trezor_info) {
     return 0;
   }
@@ -146,6 +146,7 @@ int hdnode_private_ckd_cardano(HDNode *inout, uint32_t index) {
   scalar_multiply8(z, 28, zl8);
   /* Kl = 8*Zl + parent(K)l */
   scalar_add_256bits(zl8, priv_key, res_key);
+  memzero(zl8, sizeof(zl8));
 
   /* Kr = Zr + parent(K)r */
   scalar_add_256bits(z + 32, priv_key + 32, res_key + 32);

@@ -41,14 +41,16 @@ STATIC mp_obj_t mod_trezorcrypto_bech32_decode(size_t n_args,
     max_bech_len = trezor_obj_get_uint(args[1]);
   }
 
-  if (bech.len > max_bech_len) {
+  if (bech.len < 8 || bech.len > max_bech_len) {
     mp_raise_ValueError(NULL);
   }
 
-  uint8_t data[bech.len - 8];
+  // An 8-byte encoding is valid and has an empty data payload.
+  uint8_t data[bech.len > 8 ? bech.len - 8 : 1];
   char hrp[BECH32_MAX_HRP_LEN + 1] = {0};
   size_t data_len = 0;
-  bech32_encoding enc = bech32_decode(hrp, data, &data_len, bech.buf);
+  bech32_encoding enc =
+      bech32_decode_len(hrp, data, &data_len, bech.buf, bech.len);
   if (enc == BECH32_ENCODING_NONE) {
     mp_raise_ValueError(NULL);
   }

@@ -145,11 +145,14 @@ async def _confirm_offer(
     | StellarManageSellOfferOp
     | StellarManageBuyOfferOp,
 ) -> None:
+    if op.price_d == 0:
+        raise DataError("Stellar: invalid price denominator")
+
     if StellarManageBuyOfferOp.is_type_of(op):
         buying = ("Buying:", format_amount(op.amount, op.buying_asset))
         selling = ("Selling:", format_asset(op.selling_asset))
         price = (
-            f"Price per {format_asset(op.selling_asset)}:",
+            f"Price per {format_asset(op.buying_asset)}:",
             str(op.price_n / op.price_d),
         )
         await confirm_properties(
@@ -162,7 +165,7 @@ async def _confirm_offer(
         selling = ("Selling:", format_amount(op.amount, op.selling_asset))
         buying = ("Buying:", format_asset(op.buying_asset))
         price = (
-            f"Price per {format_asset(op.buying_asset)}:",
+            f"Price per {format_asset(op.selling_asset)}:",
             str(op.price_n / op.price_d),
         )
         await confirm_properties(
@@ -303,6 +306,8 @@ async def confirm_set_options_op(ctx: Context, op: StellarSetOptionsOp) -> None:
             title=title,
             description=description,
             data=data,
+            item_key="Weight:",
+            item_value=str(op.signer_weight),
         )
 
 

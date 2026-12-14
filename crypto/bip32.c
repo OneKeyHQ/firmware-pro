@@ -210,7 +210,9 @@ int hdnode_private_ckd_bip32(HDNode *inout, uint32_t i) {
   static CONFIDENTIAL bignum256 a, b;
 
 #if USE_CARDANO
-  if (inout->curve == &ed25519_cardano_info) {
+  if (inout->curve == &ed25519_cardano_info ||
+      inout->curve == &ed25519_cardano_ledger_info ||
+      inout->curve == &ed25519_cardano_trezor_info) {
     return 0;
   }
 #endif
@@ -280,7 +282,9 @@ int hdnode_private_ckd_bip32(HDNode *inout, uint32_t i) {
 
 int hdnode_private_ckd(HDNode *inout, uint32_t i) {
 #if USE_CARDANO
-  if (inout->curve == &ed25519_cardano_info) {
+  if (inout->curve == &ed25519_cardano_info ||
+      inout->curve == &ed25519_cardano_ledger_info ||
+      inout->curve == &ed25519_cardano_trezor_info) {
     return hdnode_private_ckd_cardano(inout, i);
   } else
 #endif
@@ -331,6 +335,10 @@ int hdnode_public_ckd_cp(const ecdsa_curve *curve, const curve_point *parent,
 int hdnode_public_ckd(HDNode *inout, uint32_t i) {
   curve_point parent = {0}, child = {0};
 
+  if (inout->depth == UINT32_MAX || inout->curve->params == NULL ||
+      (inout->public_key[0] != 0x02 && inout->public_key[0] != 0x03)) {
+    return 0;
+  }
   if (!ecdsa_read_pubkey(inout->curve->params, inout->public_key, &parent)) {
     return 0;
   }
@@ -525,7 +533,23 @@ int hdnode_get_ethereum_pubkeyhash(const HDNode *node, uint8_t *pubkeyhash) {
   SHA3_CTX ctx = {0};
 
   /* get uncompressed public key */
-  ecdsa_uncompress_pubkey(node->curve->params, node->public_key, buf);
+  if (node->curve == NULL || node->curve->params == NULL) {
+    return 0;
+  }
+  if (node->public_key[0] == 0) {
+    if (ecdsa_get_public_key65(node->curve->params, node->private_key, buf) !=
+        0) {
+      return 0;
+    }
+  } else {
+    if (node->public_key[0] != 0x02 && node->public_key[0] != 0x03) {
+      return 0;
+    }
+    if (ecdsa_uncompress_pubkey(node->curve->params, node->public_key, buf) !=
+        1) {
+      return 0;
+    }
+  }
 
   /* compute sha3 of x and y coordinate without 04 prefix */
   sha3_256_Init(&ctx);
@@ -599,24 +623,29 @@ int hdnode_nem_encrypt(const HDNode *node, const ed25519_public_key public_key,
   }
 
   aes_encrypt_ctx ctx = {0};
+  int result = 0;
 
   int ret = aes_encrypt_key256(shared_key, &ctx);
   memzero(shared_key, sizeof(shared_key));
 
   if (ret != EXIT_SUCCESS) {
-    return 0;
+    goto cleanup;
   }
 
   if (aes_cbc_encrypt(payload, buffer, size, iv, &ctx) != EXIT_SUCCESS) {
-    return 0;
+    goto cleanup;
   }
 
   if (aes_cbc_encrypt(last_block, &buffer[size], sizeof(last_block), iv,
                       &ctx) != EXIT_SUCCESS) {
-    return 0;
+    goto cleanup;
   }
 
-  return 1;
+  result = 1;
+
+cleanup:
+  memzero(&ctx, sizeof(ctx));
+  return result;
 }
 
 int hdnode_nem_decrypt(const HDNode *node, const ed25519_public_key public_key,
@@ -629,19 +658,24 @@ int hdnode_nem_decrypt(const HDNode *node, const ed25519_public_key public_key,
   }
 
   aes_decrypt_ctx ctx = {0};
+  int result = 0;
 
   int ret = aes_decrypt_key256(shared_key, &ctx);
   memzero(shared_key, sizeof(shared_key));
 
   if (ret != EXIT_SUCCESS) {
-    return 0;
+    goto cleanup;
   }
 
   if (aes_cbc_decrypt(payload, buffer, size, iv, &ctx) != EXIT_SUCCESS) {
-    return 0;
+    goto cleanup;
   }
 
-  return 1;
+  result = 1;
+
+cleanup:
+  memzero(&ctx, sizeof(ctx));
+  return result;
 }
 #endif
 
@@ -753,21 +787,25 @@ int hdnode_serialize_private(const HDNode *node, uint32_t fingerprint,
 static int hdnode_deserialize(const char *str, uint32_t version,
                               bool use_private, const char *curve, HDNode *node,
                               uint32_t *fingerprint) {
+  int result = 0;
   uint8_t node_data[78] = {0};
   memzero(node, sizeof(HDNode));
   node->curve = get_curve_by_name(curve);
   if (base58_decode_check(str, node->curve->hasher_base58, node_data,
                           sizeof(node_data)) != sizeof(node_data)) {
-    return -1;
+    result = -1;
+    goto cleanup;
   }
   uint32_t ver = read_be(node_data);
   if (ver != version) {
-    return -3;  // invalid version
+    result = -3;  // invalid version
+    goto cleanup;
   }
   if (use_private) {
     // invalid data
     if (node_data[45]) {
-      return -2;
+      result = -2;
+      goto cleanup;
     }
     memcpy(node->private_key, node_data + 46, 32);
     memzero(node->public_key, sizeof(node->public_key));
@@ -781,7 +819,10 @@ static int hdnode_deserialize(const char *str, uint32_t version,
   }
   node->child_num = read_be(node_data + 9);
   memcpy(node->chain_code, node_data + 13, 32);
-  return 0;
+
+cleanup:
+  memzero(node_data, sizeof(node_data));
+  return result;
 }
 
 int hdnode_deserialize_public(const char *str, uint32_t version,

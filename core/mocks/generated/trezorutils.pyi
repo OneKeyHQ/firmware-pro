@@ -50,17 +50,6 @@ def reset() -> None:
 
 
 # extmod/modtrezorutils/modtrezorutils.c
-def firmware_hash(
-    challenge: bytes | None = None,
-    callback: Callable[[int, int], None] | None = None,
-) -> bytes:
-    """
-    Computes the Blake2s hash of the firmware with an optional challenge as
-    the key.
-    """
-
-
-# extmod/modtrezorutils/modtrezorutils.c
 def onekey_firmware_hash() -> bytes:
     """
     Computes the sha256 hash of the firmware

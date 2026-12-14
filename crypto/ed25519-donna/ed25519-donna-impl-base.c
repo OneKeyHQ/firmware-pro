@@ -102,22 +102,23 @@ void ge25519_nielsadd2_p1p1(ge25519_p1p1 *r, const ge25519 *p, const ge25519_nie
 #endif
 
 void ge25519_pnielsadd_p1p1(ge25519_p1p1 *r, const ge25519 *p, const ge25519_pniels *q, unsigned char signbit) {
-	const bignum25519 *qb = (const bignum25519 *)q;
-	bignum25519 *rb = (bignum25519 *)r;
 	bignum25519 a = {0}, b = {0}, c = {0};
 
 	curve25519_sub(a, p->y, p->x);
 	curve25519_add(b, p->y, p->x);
-	curve25519_mul(a, a, qb[signbit]); /* ysubx for +, xaddy for - */
-	curve25519_mul(r->x, b, qb[signbit^1]); /* xaddy for +, ysubx for - */
+	curve25519_copy(c, q->ysubx);
+	curve25519_copy(r->x, q->xaddy);
+	curve25519_swap_conditional(c, r->x, signbit);
+	curve25519_mul(a, a, c);
+	curve25519_mul(r->x, b, r->x);
 	curve25519_add(r->y, r->x, a);
 	curve25519_sub(r->x, r->x, a);
 	curve25519_mul(c, p->t, q->t2d);
 	curve25519_mul(r->t, p->z, q->z);
 	curve25519_add_reduce(r->t, r->t, r->t);
-	curve25519_copy(r->z, r->t);
-	curve25519_add(rb[2+signbit], rb[2+signbit], c); /* z for +, t for - */
-	curve25519_sub(rb[2+(signbit^1)], rb[2+(signbit^1)], c); /* t for +, z for - */
+	curve25519_add(r->z, r->t, c);
+	curve25519_sub(r->t, r->t, c);
+	curve25519_swap_conditional(r->z, r->t, signbit);
 }
 
 void ge25519_double_partial(ge25519 *r, const ge25519 *p) {

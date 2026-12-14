@@ -1075,5 +1075,9 @@ translations = [
     "Definir Brilho",
     "Selecione o endereço",
     "Ir para o endereço",
+    "Valor (unidades básicas)",
+    "Período de bloqueio",
+    "{} blocos",
+    "Padrão da rede",
 ]
 # fmt: on

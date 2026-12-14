@@ -461,9 +461,9 @@ def _is_address_derivation_message(msg_type: int) -> bool:
 
 
 def _wrap_with_version_check(handler):
-    async def wrapper(ctx, msg):
+    async def wrapper(ctx, msg, *args):
         # Execute the original handler
-        result = await handler(ctx, msg)
+        result = await handler(ctx, msg, *args)
         return result
 
     return wrapper

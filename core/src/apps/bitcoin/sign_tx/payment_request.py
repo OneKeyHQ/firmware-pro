@@ -45,7 +45,7 @@ class PaymentRequestVerifier:
         else:
             nonce = b""
             if msg.memos:
-                wire.DataError("Missing nonce in payment request.")
+                raise wire.DataError("Missing nonce in payment request.")
 
         writers.write_bytes_fixed(self.h_pr, b"SL\x00\x24", 4)
         writers.write_bytes_prefixed(self.h_pr, nonce)

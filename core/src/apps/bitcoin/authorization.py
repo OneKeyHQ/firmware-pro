@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 
 FEE_RATE_DECIMALS = const(6)
 
+# CoinJoin output-registration allowance bounds.
+MIN_REGISTRABLE_OUTPUT_AMOUNT = const(5000)
+MAX_OUTPUT_WEIGHT = const(4 * (8 + 1 + 1 + 1 + 32))
+
 
 class CoinJoinAuthorization:
     def __init__(self, params: AuthorizeCoinJoin) -> None:
@@ -31,7 +35,8 @@ class CoinJoinAuthorization:
         coordinator = utils.empty_bytearray(1 + len(self.params.coordinator.encode()))
         write_bytes_prefixed(coordinator, self.params.coordinator.encode())
         return (
-            len(msg.address_n) >= BIP32_WALLET_DEPTH
+            self.params.max_rounds > 0
+            and len(msg.address_n) >= BIP32_WALLET_DEPTH
             and msg.address_n[:-BIP32_WALLET_DEPTH] == self.params.address_n
             and msg.coin_name == self.params.coin_name
             and msg.script_type == self.params.script_type
@@ -52,12 +57,17 @@ class CoinJoinAuthorization:
             return False
 
         self.params.max_rounds -= 1
+        # Persist exhaustion before clear(), which may silently fail on the SE backend.
         authorization.set(self.params)
+        if self.params.max_rounds == 0:
+            authorization.clear()
         return True
 
 
 def from_cached_message(auth_msg: MessageType) -> CoinJoinAuthorization:
     if not AuthorizeCoinJoin.is_type_of(auth_msg):
         raise wire.ProcessError("Appropriate params was not found")
+    if auth_msg.max_rounds < 1:
+        raise wire.ProcessError("Unauthorized operation")
 
     return CoinJoinAuthorization(auth_msg)

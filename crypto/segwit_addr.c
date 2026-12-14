@@ -90,9 +90,12 @@ int bech32_encode(char *output, const char *hrp, const uint8_t *data, size_t dat
 }
 
 bech32_encoding bech32_decode(char* hrp, uint8_t *data, size_t *data_len, const char *input) {
+    return bech32_decode_len(hrp, data, data_len, input, strlen(input));
+}
+
+bech32_encoding bech32_decode_len(char* hrp, uint8_t *data, size_t *data_len, const char *input, size_t input_len) {
     uint32_t chk = 1;
     size_t i = 0;
-    size_t input_len = strlen(input);
     size_t hrp_len = 0;
     int have_lower = 0, have_upper = 0;
     if (input_len < 8) {

@@ -36,6 +36,8 @@ async def init_transaction(
     if state.client_version < 3:
         raise ValueError("Client version not supported")
 
+    _check_payment_id(tsx_data)
+
     state.fee = state.fee if state.fee > 0 else 0
     state.tx_priv = crypto.random_scalar()
     state.tx_pub = crypto.scalarmult_base_into(None, state.tx_priv)
@@ -261,6 +263,11 @@ def _check_change(
     # that spends exactly 0 coins to a random address.
     # See https://github.com/monero-project/monero/pull/1415
     if change_index is None and state.output_change.amount == 0 and len(outputs) == 2:
+        for out in outputs:
+            if out.amount > 0 and addr_eq(out.addr, change_addr):
+                my_addr = _get_primary_change_address(state)
+                if not addr_eq(my_addr, change_addr):
+                    raise signing.ChangeAddressError("Change address differs from ours")
         state.mem_trace("Sweep tsx" if __debug__ else None)
         return
 
@@ -303,6 +310,18 @@ def _precompute_subaddr(state: State, account: int, indices: list[int]) -> None:
     Single point can have multiple extended coordinates representation - would not match during subaddress search.
     """
     monero.compute_subaddresses(state.creds, account, indices, state.subaddresses)
+
+
+def _check_payment_id(tsx_data: MoneroTransactionData) -> None:
+    from trezor.wire import DataError
+
+    payment_id = tsx_data.payment_id
+    size = len(payment_id) if payment_id is not None else 0
+    if size not in (0, 8, 32):
+        raise DataError("Payment ID size invalid")
+
+    if tsx_data.integrated_indices and size != 8:
+        raise DataError("Integrated payment ID must be 8 bytes")
 
 
 def _process_payment_id(state: State, tsx_data: MoneroTransactionData) -> None:

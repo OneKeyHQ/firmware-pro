@@ -1075,5 +1075,9 @@ translations = [
     "Régler la luminosité",
     "Sélectionner l'adresse",
     "Aller à l'adresse",
+    "Montant (unités de base)",
+    "Durée du verrouillage",
+    "{} blocs",
+    "Valeur par défaut du réseau",
 ]
 # fmt: on

@@ -113,4 +113,16 @@ bech32_encoding bech32_decode(
     const char *input
 );
 
+/** Decode exactly input_len bytes. Uses the same output contract as
+ *  bech32_decode, with a data buffer of size input_len - 8, and does not
+ *  require a NUL terminator. An embedded NUL is an invalid character.
+ */
+bech32_encoding bech32_decode_len(
+    char *hrp,
+    uint8_t *data,
+    size_t *data_len,
+    const char *input,
+    size_t input_len
+);
+
 #endif

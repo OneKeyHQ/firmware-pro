@@ -86,14 +86,14 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   mp_buffer_info_t chain_code = {0};
   mp_buffer_info_t private_key = {0};
   mp_buffer_info_t public_key = {0};
-  mp_buffer_info_t curve_name = {0};
+  size_t curve_name_len = 0;
   const uint32_t depth = trezor_obj_get_uint(vals[0].u_obj);
   const uint32_t fingerprint = trezor_obj_get_uint(vals[1].u_obj);
   const uint32_t child_num = trezor_obj_get_uint(vals[2].u_obj);
   mp_get_buffer_raise(vals[3].u_obj, &chain_code, MP_BUFFER_READ);
   mp_get_buffer_raise(vals[4].u_obj, &private_key, MP_BUFFER_READ);
   mp_get_buffer_raise(vals[5].u_obj, &public_key, MP_BUFFER_READ);
-  mp_get_buffer_raise(vals[6].u_obj, &curve_name, MP_BUFFER_READ);
+  const char *curve_name = mp_obj_str_get_data(vals[6].u_obj, &curve_name_len);
 
   if (32 != chain_code.len) {
     mp_raise_ValueError("chain_code is invalid");
@@ -109,13 +109,23 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   }
 
   const curve_info *curve = NULL;
-  if (0 == curve_name.len) {
+  if (0 == curve_name_len) {
     curve = get_curve_by_name(SECP256K1_NAME);
   } else {
-    curve = get_curve_by_name(curve_name.buf);
+    curve = get_curve_by_name(curve_name);
   }
   if (NULL == curve) {
     mp_raise_ValueError("curve_name is invalid");
+  }
+  if (32 == private_key.len && NULL != curve->params) {
+    bignum256 scalar = {0};
+    bn_read_be(private_key.buf, &scalar);
+    const bool valid =
+        !bn_is_zero(&scalar) && bn_is_less(&scalar, &curve->params->order);
+    memzero(&scalar, sizeof(scalar));
+    if (!valid) {
+      mp_raise_ValueError("private_key is invalid");
+    }
   }
 
   mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
@@ -518,7 +528,10 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_ethereum_pubkeyhash(mp_obj_t self) {
 
   vstr_t pkh = {0};
   vstr_init_len(&pkh, 20);
-  hdnode_get_ethereum_pubkeyhash(&o->hdnode, (uint8_t *)pkh.buf);
+  if (!hdnode_get_ethereum_pubkeyhash(&o->hdnode, (uint8_t *)pkh.buf)) {
+    vstr_clear(&pkh);
+    mp_raise_ValueError("Failed to get Ethereum address");
+  }
   return mp_obj_new_str_from_vstr(&mp_type_bytes, &pkh);
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(
@@ -603,22 +616,21 @@ STATIC mp_obj_t mod_trezorcrypto_bip32_from_seed(mp_obj_t seed,
   if (seedb.len == 0) {
     mp_raise_ValueError("Invalid seed");
   }
-  mp_buffer_info_t curveb = {0};
-  mp_get_buffer_raise(curve_name, &curveb, MP_BUFFER_READ);
-  if (curveb.len == 0) {
+  size_t curve_name_len = 0;
+  const char *curve = mp_obj_str_get_data(curve_name, &curve_name_len);
+  if (curve_name_len == 0) {
     mp_raise_ValueError("Invalid curve name");
-  }
-
-  HDNode hdnode = {0};
-  int res = hdnode_from_seed(seedb.buf, seedb.len, curveb.buf, &hdnode);
-
-  if (!res) {
-    mp_raise_ValueError("Failed to derive the root node");
   }
 
   mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
   o->base.type = &mod_trezorcrypto_HDNode_type;
-  o->hdnode = hdnode;
+  int res = hdnode_from_seed(seedb.buf, seedb.len, curve, &o->hdnode);
+
+  if (!res) {
+    memzero(&o->hdnode, sizeof(o->hdnode));
+    mp_raise_ValueError("Failed to derive the root node");
+  }
+
   o->fingerprint = 0;
   return MP_OBJ_FROM_PTR(o);
 }

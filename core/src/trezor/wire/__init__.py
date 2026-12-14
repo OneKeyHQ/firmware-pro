@@ -226,8 +226,6 @@ DUMMY_CONTEXT = DummyContext()
 
 PROTOBUF_BUFFER_SIZE = 8192
 
-WIRE_BUFFER = bytearray(PROTOBUF_BUFFER_SIZE)
-
 if __debug__:
     PROTOBUF_BUFFER_SIZE_DEBUG = 1024
     WIRE_BUFFER_DEBUG = bytearray(PROTOBUF_BUFFER_SIZE_DEBUG)
@@ -388,9 +386,14 @@ class Context:
 
     async def signal(self):
         await SIGNAL_CHANNEL.take()
-        # if self.iface.iface_num() in (io.SPI_FACE):
         await self.write(failure(loop.TASK_CLOSED))
         SIGNAL_CHANNEL.publish("done")
+        # An asynchronous cancellation is never a successful host acknowledgement.
+        raise _CancellationSent()
+
+
+class _CancellationSent(Exception):
+    """The wire already received the terminal cancellation response."""
 
 
 class UnexpectedMessageError(Exception):
@@ -480,6 +483,8 @@ async def _handle_single_message(
             # results of the handler.
             res_msg = await task
 
+    except _CancellationSent:
+        return None
     except UnexpectedMessageError as exc:
         # Workflow was trying to read a message from the wire, and
         # something unexpected came in.  See Context.read() for
@@ -522,7 +527,7 @@ async def handle_session(
     if __debug__ and is_debug_session:
         ctx_buffer = WIRE_BUFFER_DEBUG
     else:
-        ctx_buffer = WIRE_BUFFER
+        ctx_buffer = bytearray(PROTOBUF_BUFFER_SIZE)
 
     ctx = Context(iface, session_id, ctx_buffer)
     next_msg: codec_v1.Message | None = None

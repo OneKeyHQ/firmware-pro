@@ -55,6 +55,7 @@ class Address(FullSizeWindow):
         addr_type=None,
         evm_chain_id: int | None = None,
         qr_first: bool = False,
+        xpub_paths=None,
     ):
         super().__init__(
             title,
@@ -68,6 +69,7 @@ class Address(FullSizeWindow):
         )
         self.path = path
         self.xpubs = xpubs
+        self.xpub_paths = xpub_paths
         self.multisig_index = multisig_index
         self.address = address
         self.address_qr = address_qr
@@ -140,6 +142,12 @@ class Address(FullSizeWindow):
                 xpub,
                 "A:/res/group-icon-more.png",
             )
+            if self.xpub_paths:
+                DisplayItem(
+                    self.xpub_group,
+                    _(i18n_keys.LIST_KEY__PATH__COLON),
+                    self.xpub_paths[i],
+                )
 
     def show_qr_code(self, has_tips: bool = False):
         self.current = self.SHOW_TYPE.QRCODE
@@ -1311,6 +1319,7 @@ class TransactionDetailsEIP7702(TransactionDetailsBase):
         self,
         title: str,
         authorty_addr: str,
+        recipient: str,
         delegate_addr: str | None,
         value: str,
         nonce: str,
@@ -1328,6 +1337,7 @@ class TransactionDetailsEIP7702(TransactionDetailsBase):
             icon_path,
             direction_section=(
                 (_(i18n_keys.FIELDS_ACCOUNT), authorty_addr),
+                (_(i18n_keys.LIST_KEY__TO__COLON), recipient),
                 (_(i18n_keys.FIELDS_DELEGATE_TO), delegate_addr),
             ),
             more_section=(
@@ -2727,7 +2737,7 @@ class ConfirmProperties(FullSizeWindow):
     def __init__(
         self,
         title: str,
-        properties: list[tuple[str, str]],
+        properties: list[tuple[str | None, str]],
         primary_color,
         warning_banner_text: str | None = None,
     ):
@@ -2753,7 +2763,7 @@ class ConfirmProperties(FullSizeWindow):
         )
         self.container.add_dummy()
         for key, value in properties:
-            self.item = DisplayItem(self.container, f"{key.upper()}", value)
+            self.item = DisplayItem(self.container, key.upper() if key else None, value)
         self.container.add_dummy()
 
 
@@ -2828,28 +2838,24 @@ class EIP712DOMAIN(FullSizeWindow):
             self.content_area, self.title, pos=(0, 40), padding_row=0
         )
         self.container.add_dummy()
-        if kwargs.get("name"):
-            self.item_name = DisplayItem(
-                self.container, "name (string):", kwargs.get("name")
-            )
-        if kwargs.get("version"):
-            self.item_version = DisplayItem(
-                self.container, "version (string):", kwargs.get("version")
-            )
-        if kwargs.get("chainId"):
-            self.item_chain_id = DisplayItem(
-                self.container, "chainId (uint256):", kwargs.get("chainId")
-            )
-        if kwargs.get("verifyingContract"):
-            self.item_vfc = DisplayItem(
+        fields = (
+            ("name (string):", kwargs.get("name")),
+            ("version (string):", kwargs.get("version")),
+            ("chainId (uint256):", kwargs.get("chainId")),
+            ("verifyingContract (address):", kwargs.get("verifyingContract")),
+            ("salt (bytes32):", kwargs.get("salt")),
+        )
+        if all(value is None for _, value in fields):
+            DisplayItem(
                 self.container,
-                "verifyingContract (address):",
-                kwargs.get("verifyingContract"),
+                _(i18n_keys.LIST_KEY__DOMAIN__COLON),
+                _(i18n_keys.LIST_VALUE__NONE),
             )
-        if kwargs.get("salt"):
-            self.item_salt = DisplayItem(
-                self.container, "salt (bytes32):", kwargs.get("salt")
-            )
+        else:
+            for label, value in fields:
+                if value is not None:
+                    item = DisplayItem(self.container, label, value)
+                    item.label.set_recolor(False)
         self.container.add_dummy()
 
 
@@ -5447,6 +5453,7 @@ class TronAssetFreeze(FullSizeWindow):
         receiver,
         lock,
         primary_color,
+        duration_label=None,
     ):
         super().__init__(
             _(i18n_keys.TITLE__SIGN_STR_TRANSACTION).format("Tron"),
@@ -5498,7 +5505,7 @@ class TronAssetFreeze(FullSizeWindow):
             if duration:
                 self.item_body_duration = DisplayItem(
                     self.group_more,
-                    _(i18n_keys.LIST_KEY__FROZEN_DURATION_COLON),
+                    duration_label or _(i18n_keys.LIST_KEY__FROZEN_DURATION_COLON),
                     duration,
                 )
             if receiver is not None:

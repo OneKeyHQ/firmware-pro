@@ -19,11 +19,13 @@ from .. import networks, tokens
 from ..helpers import (
     address_from_bytes,
     bytes_from_address,
+    erc1155_transfer_data,
     get_color_and_icon,
     get_display_network_name,
 )
 from ..layout import (
     require_confirm_data,
+    require_confirm_data_chunks,
     require_confirm_fee,
     require_confirm_legacy_erc20_approve,
     require_show_approve_overview,
@@ -61,6 +63,7 @@ async def sign_tx(
         token, address_bytes, recipient, value = await handle_erc20(ctx, msg)
 
     data_total = msg.data_length
+    is_turbomode = device.is_turbomode_enabled()
     if msg.chain_id:
         network = networks.by_chain_id(msg.chain_id)
     else:
@@ -83,7 +86,17 @@ async def sign_tx(
             from_addr, recipient, token_id, value = res
         else:
             _is_safe_tx = is_safe_tx(msg)
-    if device.is_turbomode_enabled():
+    raw_data = (
+        not is_turbomode
+        and token is None
+        and token_id is None
+        and not approve_info
+        and data_total > 0
+    )
+    if raw_data:
+        await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
+
+    if is_turbomode:
         from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
 
         if is_nft_transfer:
@@ -220,12 +233,23 @@ async def sign_tx(
         sha.extend(data)
 
     global DATA_LEFT
-    if DATA_LEFT is not None:
-        sha.extend(DATA_LEFT)
-        DATA_LEFT = None
+    remaining_data = DATA_LEFT
+    DATA_LEFT = None
+    if remaining_data is not None:
+        if len(remaining_data) != data_left:
+            raise wire.DataError("Invalid remaining data")
+        if not is_turbomode:
+            await require_confirm_data_chunks(
+                ctx, remaining_data, data_total, data_total - data_left
+            )
+        sha.extend(remaining_data)
     else:
         while data_left > 0:
             resp = await send_request_chunk(ctx, data_left)
+            if not is_turbomode:
+                await require_confirm_data_chunks(
+                    ctx, resp.data_chunk, data_total, data_total - data_left
+                )
             data_left -= len(resp.data_chunk)
             sha.extend(resp.data_chunk)
 
@@ -236,7 +260,7 @@ async def sign_tx(
 
     digest = sha.get_digest()
     result = sign_digest(msg, keychain, digest)
-    if not device.is_turbomode_enabled():
+    if not is_turbomode:
         await confirm_final(ctx, get_display_network_name(network))
     return result
 
@@ -274,7 +298,7 @@ async def handle_erc_721_or_1155(
         and len(msg.value) == 0
         and msg.data_length
         in (196, 228)  # assume data is 00 aka the recipient is not a contract
-        and len(msg.data_initial_chunk) in (196, 228)
+        and len(msg.data_initial_chunk) == msg.data_length
         and msg.data_initial_chunk[:16]
         == b"\xf2\x42\x43\x2a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"  # erc1155 f242432a == keccak("safeTransferFrom(address,address,uint256,uint256,bytes)")[:4].hex()
     ):
@@ -283,13 +307,9 @@ async def handle_erc_721_or_1155(
         token_id = int.from_bytes(msg.data_initial_chunk[68:100], "big")
 
         value = int.from_bytes(msg.data_initial_chunk[100:132], "big")
-        if int.from_bytes(msg.data_initial_chunk[132:164], "big") != 0xA0:
-            raise wire.DataError("Invalid call data")
-        data_len = int.from_bytes(msg.data_initial_chunk[164:196], "big")
-        if data_len > 0:
-            data = msg.data_initial_chunk[-data_len:]
-            if not (data_len == 1 and data == b"\x00"):
-                await require_confirm_data(ctx, data, data_len)
+        data = erc1155_transfer_data(msg.data_initial_chunk)
+        if data:
+            await require_confirm_data(ctx, data, len(data))
     elif (
         len(msg.to) in (40, 42)
         and len(msg.value) == 0
@@ -439,6 +459,12 @@ async def handle_safe_tx(
                 and nest_data[:16]
                 == b"\xf2\x42\x43\x2a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
             ):  # erc1155 safeTransferFrom
+                if (
+                    int.from_bytes(data[52:84], "big") != 320
+                    or len(nest_data) != data_len
+                ):
+                    raise wire.DataError("Invalid call data")
+                transfer_data = erc1155_transfer_data(nest_data)
                 addr_from = nest_data[16:36]
                 recipient = nest_data[48:68]
                 token_id = int.from_bytes(nest_data[68:100], "big")
@@ -449,6 +475,8 @@ async def handle_safe_tx(
                     "Token ID": str(token_id),
                     "Amount": str(safe_value),
                 }
+                if transfer_data:
+                    call_data["Data"] = "0x" + hexlify(transfer_data).decode()
                 call_method = "[Transfer]"
             elif (
                 len(nest_data) >= 100
@@ -624,7 +652,10 @@ async def send_request_chunk(ctx: wire.Context, data_left: int) -> EthereumTxAck
     else:
         req.data_length = 1024
 
-    return await ctx.call(req, EthereumTxAck)
+    resp = await ctx.call(req, EthereumTxAck)
+    if not resp.data_chunk or len(resp.data_chunk) > min(data_left, 1024):
+        raise wire.DataError("Invalid data chunk")
+    return resp
 
 
 def sign_digest(
@@ -666,8 +697,8 @@ def check_common_fields(msg: EthereumSignTxAny) -> None:
         # prevent exceeding the limit we use a stricter limit on data length.
         if msg.data_length > 16_000_000:
             raise wire.DataError("Data length exceeds limit")
-        if len(msg.data_initial_chunk) > msg.data_length:
-            raise wire.DataError("Invalid size of initial chunk")
+    if len(msg.data_initial_chunk) > msg.data_length:
+        raise wire.DataError("Invalid size of initial chunk")
 
     if len(msg.to) not in (0, 40, 42):
         raise wire.DataError("Invalid recipient address")

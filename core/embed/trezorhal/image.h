@@ -138,7 +138,7 @@ typedef struct {
   uint8_t se_address[4];
   uint8_t ble_location;
   mcu_update_info_t mcu_update_info;
-  uint32_t se_new_version;
+  uint32_t se_new_versions[4];
 } update_info_t;
 
 #define MAX_VENDOR_PUBLIC_KEYS 8

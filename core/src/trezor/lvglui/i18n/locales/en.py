@@ -1075,5 +1075,9 @@ translations = [
     "Set Brightness",
     "Select Address",
     "Go To Address",
+    "Amount (base units)",
+    "Lock period",
+    "{} blocks",
+    "Network default",
 ]
 # fmt: on

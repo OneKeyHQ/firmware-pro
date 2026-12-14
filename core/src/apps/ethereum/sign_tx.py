@@ -14,12 +14,14 @@ from . import networks, tokens
 from .helpers import (
     address_from_bytes,
     bytes_from_address,
+    erc1155_transfer_data,
     get_color_and_icon,
     get_display_network_name,
 )
 from .keychain import with_keychain_from_chain_id
 from .layout import (
     require_confirm_data,
+    require_confirm_data_chunks,
     require_confirm_fee,
     require_confirm_unknown_token,
     require_show_overview,
@@ -62,6 +64,8 @@ async def sign_tx(
             is_nft_transfer = True
             from_addr, recipient, token_id, value = res
     has_raw_data = token is None and token_id is None and msg.data_length > 0
+    if has_raw_data:
+        await require_confirm_data_chunks(ctx, msg.data_initial_chunk, data_total)
     show_details = await require_show_overview(
         ctx,
         recipient,
@@ -121,6 +125,9 @@ async def sign_tx(
 
     while data_left > 0:
         resp = await send_request_chunk(ctx, data_left)
+        await require_confirm_data_chunks(
+            ctx, resp.data_chunk, data_total, data_total - data_left
+        )
         data_left -= len(resp.data_chunk)
         sha.extend(resp.data_chunk)
 
@@ -180,12 +187,9 @@ async def handle_erc_721_or_1155(
         token_id = int.from_bytes(msg.data_initial_chunk[68:100], "big")
 
         value = int.from_bytes(msg.data_initial_chunk[100:132], "big")
-        if int.from_bytes(msg.data_initial_chunk[132:164], "big") != 0xA0:
-            raise wire.DataError("Invalid call data")
-        data_len = int.from_bytes(msg.data_initial_chunk[164:196], "big")
-        data = msg.data_initial_chunk[-data_len:]
-        if not (data_len == 1 and data == b"\x00"):
-            await require_confirm_data(ctx, data, data_len)
+        data = erc1155_transfer_data(msg.data_initial_chunk)
+        if data:
+            await require_confirm_data(ctx, data, len(data))
     elif (
         len(msg.to) in (40, 42)
         and len(msg.value) == 0
@@ -239,7 +243,10 @@ async def send_request_chunk(ctx: wire.Context, data_left: int) -> EthereumTxAck
     else:
         req.data_length = 1024
 
-    return await ctx.call(req, EthereumTxAck)
+    resp = await ctx.call(req, EthereumTxAck)
+    if not resp.data_chunk or len(resp.data_chunk) > min(data_left, 1024):
+        raise wire.DataError("Invalid data chunk")
+    return resp
 
 
 def sign_digest(
@@ -281,8 +288,8 @@ def check_common_fields(msg: EthereumSignTxAny) -> None:
         # prevent exceeding the limit we use a stricter limit on data length.
         if msg.data_length > 16_000_000:
             raise wire.DataError("Data length exceeds limit")
-        if len(msg.data_initial_chunk) > msg.data_length:
-            raise wire.DataError("Invalid size of initial chunk")
+    if len(msg.data_initial_chunk) > msg.data_length:
+        raise wire.DataError("Invalid size of initial chunk")
 
     if len(msg.to) not in (0, 40, 42):
         raise wire.DataError("Invalid recipient address")

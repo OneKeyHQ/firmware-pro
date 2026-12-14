@@ -105,9 +105,9 @@ class Bitcoin:
     ) -> None:
         global _SERIALIZED_TX_BUFFER
         self.skip_verify_inputs = skip_verify_inputs
+        self.coin = coin
         self.tx_info = TxInfo(self, helpers.sanitize_sign_tx(tx, coin))
         self.keychain = keychain
-        self.coin = coin
 
         if approver is not None:
             self.approver = approver

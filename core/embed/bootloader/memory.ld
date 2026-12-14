@@ -10,7 +10,13 @@ MEMORY {
   SRAM3  (wal) : ORIGIN = 0x30040000, LENGTH = 32K
 }
 
-main_stack_base = ORIGIN(SRAM) + LENGTH(SRAM); /* 8-byte aligned full descending stack */
+BOOTLOADER_STACK_SIZE = 64K;
+/* Must match the fixed MPU_REGION_SIZE_8KB encoding in main.c. */
+BOOTLOADER_STACK_GUARD_SIZE = 8K;
+main_stack_base = ORIGIN(SRAM) + LENGTH(SRAM);
+main_stack_limit = main_stack_base - BOOTLOADER_STACK_SIZE;
+stack_guard_start = main_stack_limit - BOOTLOADER_STACK_GUARD_SIZE;
+stack_guard_end = main_stack_limit;
 
 /* used by the startup code to populate variables used by the C code */
 data_lma = LOADADDR(.data);
@@ -62,9 +68,34 @@ SECTIONS {
     . = ALIGN(4);
   } >SRAM
 
-  .stack : ALIGN(8) {
-    . = 4K; /* this acts as a build time assertion that at least this much memory is available for stack use */
+  .stack_guard stack_guard_start (NOLOAD) : {
+    __stack_guard_start = .;
+    . += BOOTLOADER_STACK_GUARD_SIZE;
+    __stack_guard_end = .;
   } >SRAM
+
+  .stack main_stack_limit (NOLOAD) : {
+    __stack_start = .;
+    . += BOOTLOADER_STACK_SIZE;
+    __stack_end = .;
+  } >SRAM
+
+  ASSERT(ADDR(.data) + SIZEOF(.data) <= stack_guard_start,
+         "bootloader data overlaps stack guard")
+  ASSERT(ADDR(.bss) + SIZEOF(.bss) <= stack_guard_start,
+         "bootloader bss overlaps stack guard")
+  ASSERT(__stack_guard_start == stack_guard_start &&
+             __stack_guard_end == stack_guard_end,
+         "bootloader stack guard layout changed")
+  ASSERT(BOOTLOADER_STACK_GUARD_SIZE == 8K &&
+             __stack_guard_end - __stack_guard_start ==
+                 BOOTLOADER_STACK_GUARD_SIZE,
+         "bootloader stack guard size changed")
+  ASSERT((__stack_guard_start & (BOOTLOADER_STACK_GUARD_SIZE - 1)) == 0,
+         "bootloader stack guard alignment invalid")
+  ASSERT(__stack_end == main_stack_base &&
+             __stack_end - __stack_start == BOOTLOADER_STACK_SIZE,
+         "bootloader stack layout changed")
 
   .sram3 : ALIGN(4) {
     *(.sram3*);

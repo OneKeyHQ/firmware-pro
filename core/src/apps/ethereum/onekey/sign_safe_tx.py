@@ -6,10 +6,10 @@ from trezor.messages import (
     EthereumGnosisSafeTxAck,
     EthereumTypedDataSignatureOneKey as EthereumTypedDataSignature,
 )
-from trezor.ui.layouts import confirm_final
+from trezor.ui.layouts import confirm_signing, show_transaction_signed
 
-from ..helpers import address_from_bytes, bytes_from_address
-from ..layout import require_confirm_safe_tx
+from ..helpers import address_from_bytes, bytes_from_address, derive_signing_node
+from ..layout import confirm_typed_data_signer, require_confirm_safe_tx
 from .sign_typed_data import get_hash_writer, keccak256, write_leftpad32
 
 if TYPE_CHECKING:
@@ -33,7 +33,8 @@ async def sign_safe_tx(
     ctx: Context, msg: EthereumGnosisSafeTxAck, keychain: Keychain, address_n: list[int]
 ) -> EthereumTypedDataSignature:
 
-    if msg.operation == 1 and not device.is_turbomode_enabled():
+    use_turbomode = device.is_turbomode_enabled()
+    if msg.operation == 1 and not use_turbomode:
         from trezor.lvglui.scrs import lv_colors
 
         ctx.primary_color = lv_colors.ONEKEY_RED_1
@@ -44,12 +45,13 @@ async def sign_safe_tx(
     message_hash = get_safe_message_hash(msg)
     safe_tx_hash = keccak256(b"\x19\x01" + domain_hash + message_hash)
 
-    if device.is_turbomode_enabled():
+    if use_turbomode:
         from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
         from trezor.ui.layouts.lvgl import confirm_turbo
         from .. import networks
 
         network = networks.by_chain_id(msg.chain_id)
+        await confirm_typed_data_signer(ctx, from_address)
         await confirm_turbo(
             ctx,
             _(i18n_keys.MSG__SIGN_MESSAGE),
@@ -59,15 +61,16 @@ async def sign_safe_tx(
         await require_confirm_safe_tx(
             ctx, from_address, msg, domain_hash, message_hash, safe_tx_hash
         )
-
-    if not device.is_turbomode_enabled():
-        await confirm_final(ctx, "Gnosis Safe", 2 if msg.operation == 1 else 0)
+        await confirm_signing(ctx, "Gnosis Safe", 2 if msg.operation == 1 else 0)
+    node = derive_signing_node(keychain, address_n, from_address)
     signature = secp256k1.sign(
         node.private_key(), safe_tx_hash, False, secp256k1.CANONICAL_SIG_ETHEREUM
     )
 
+    if not use_turbomode:
+        await show_transaction_signed()
     return EthereumTypedDataSignature(
-        address=address_from_bytes(node.ethereum_pubkeyhash()),
+        address=from_address,
         signature=signature[1:] + signature[0:1],
     )
 

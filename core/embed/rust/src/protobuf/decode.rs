@@ -15,6 +15,8 @@ use super::{
     zigzag,
 };
 
+const MAX_NESTING: u8 = 16;
+
 #[no_mangle]
 pub extern "C" fn protobuf_type_for_name(name: Obj) -> Obj {
     let block = || {
@@ -78,10 +80,22 @@ impl Decoder {
         stream: &mut InputStream,
         msg: &MsgDef,
     ) -> Result<Obj, Error> {
+        self.message_from_stream_ex(stream, msg, 0)
+    }
+
+    fn message_from_stream_ex(
+        &self,
+        stream: &mut InputStream,
+        msg: &MsgDef,
+        depth: u8,
+    ) -> Result<Obj, Error> {
+        if depth >= MAX_NESTING {
+            return Err(Error::OutOfRange);
+        }
         let mut obj = self.empty_message(msg)?;
         // SAFETY: We assume that `obj` is not aliased here.
         let map = unsafe { Gc::as_mut(&mut obj) }.map_mut();
-        self.decode_fields_into(stream, msg, map)?;
+        self.decode_fields_into(stream, msg, map, depth)?;
         self.decode_defaults_into(msg, map)?;
         self.assign_required_into(msg, map)?;
         Ok(obj.into())
@@ -114,6 +128,7 @@ impl Decoder {
         stream: &mut InputStream,
         msg: &MsgDef,
         map: &mut Map,
+        depth: u8,
     ) -> Result<(), Error> {
         // Loop, trying to read the field key that contains the tag and primitive value
         // type. If we fail to read the key, we are at the end of the stream.
@@ -124,7 +139,10 @@ impl Decoder {
 
             match msg.field(field_tag) {
                 Some(field) => {
-                    let field_value = self.decode_field(stream, field)?;
+                    if field.get_type().primitive_type() != prim_type {
+                        return Err(error::invalid_value(field.name.into()));
+                    }
+                    let field_value = self.decode_field(stream, field, depth)?;
                     let field_name = Qstr::from(field.name);
                     if field.is_repeated() {
                         // Repeated field, values are stored in a list. First, look up the list
@@ -206,7 +224,7 @@ impl Decoder {
                 }
             } else {
                 // Decode the value and assign it.
-                let field_value = self.decode_field(stream, field)?;
+                let field_value = self.decode_field(stream, field, 0)?;
                 map.set(field_name, field_value)?;
             }
         }
@@ -238,7 +256,12 @@ impl Decoder {
     }
 
     /// Decode one field value from the input stream.
-    fn decode_field(&self, stream: &mut InputStream, field: &FieldDef) -> Result<Obj, Error> {
+    fn decode_field(
+        &self,
+        stream: &mut InputStream,
+        field: &FieldDef,
+        depth: u8,
+    ) -> Result<Obj, Error> {
         if field.is_experimental() && !self.enable_experimental {
             return Err(error::experimental_not_enabled());
         }
@@ -271,7 +294,7 @@ impl Decoder {
             }
             FieldType::Enum(enum_type) => {
                 let enum_val = num.try_into()?;
-                if enum_type.values.contains(&enum_val) {
+                if enum_type.contains(enum_val) {
                     Ok(enum_val.into())
                 } else {
                     Err(error::invalid_value(field.name.into()))
@@ -280,7 +303,7 @@ impl Decoder {
             FieldType::Msg(msg_type) => {
                 let msg_len = num.try_into()?;
                 let sub_stream = &mut stream.read_stream(msg_len)?;
-                self.message_from_stream(sub_stream, &msg_type)
+                self.message_from_stream_ex(sub_stream, &msg_type, depth + 1)
             }
         }
     }

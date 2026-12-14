@@ -59,6 +59,8 @@ __all__ = (
     "confirm_sol_message",
     "confirm_data",
     "confirm_final",
+    "confirm_signing",
+    "show_transaction_signed",
     "confirm_password_input",
     "confirm_blind_sign_common",
     "show_onekey_app_guide",
@@ -316,6 +318,7 @@ async def show_address(
     network: str = "",
     multisig_index: int | None = None,
     xpubs: Sequence[str] = (),
+    xpub_paths: Sequence[str] = (),
     address_extra: str | None = None,
     title_qr: str | None = None,
     evm_chain_id: int | None = None,
@@ -338,6 +341,7 @@ async def show_address(
                 xpubs,
                 address_qr,
                 multisig_index,
+                xpub_paths=xpub_paths,
                 qr_first=by_qr,
             ),
             "show_address",
@@ -1028,15 +1032,16 @@ async def confirm_properties(
     br_code: ButtonRequestType = ButtonRequestType.ConfirmOutput,
     warning_banner_text: str | None = None,
 ) -> None:
-    para = []
+    para: list[tuple[str | None, str]] = []
     from trezor.lvglui.scrs.template import ConfirmProperties
 
     for key, val in props:
-        if key and val:
-            if isinstance(val, str):
-                para.append((key, val))
-            elif isinstance(val, bytes):
-                para.append((key, hexlify(val).decode()))
+        if isinstance(val, bytes):
+            val = hexlify(val).decode()
+        if val:
+            para.append((key, val))
+        elif key:
+            para.append((None, key))
     screen = ConfirmProperties(title, para, ctx.primary_color, warning_banner_text)
     await raise_if_cancelled(interact(ctx, screen, br_type, br_code))
 
@@ -1703,6 +1708,13 @@ async def confirm_neo_vote(
 async def confirm_final(
     ctx: wire.Context, chain_name: str, hold_level: int = 0
 ) -> None:
+    await confirm_signing(ctx, chain_name, hold_level)
+    await show_transaction_signed()
+
+
+async def confirm_signing(
+    ctx: wire.Context, chain_name: str, hold_level: int = 0
+) -> None:
     from trezor.ui.layouts.lvgl import confirm_action
 
     await confirm_action(
@@ -1718,6 +1730,9 @@ async def confirm_final(
         icon=ctx.icon_path,
         hold_level=hold_level,
     )
+
+
+async def show_transaction_signed() -> None:
     await show_popup(
         _(i18n_keys.TITLE__TRANSACTION_SIGNED),
         icon="A:/res/success.png",
@@ -2589,6 +2604,7 @@ async def confirm_tron_delegate(
     balance: str | None = None,
     receiver: str | None = None,
     lock: str | None = None,
+    duration: str | None = None,
 ) -> None:
     from trezor.lvglui.scrs.template import TronAssetFreeze, AlgoCommon
 
@@ -2601,10 +2617,11 @@ async def confirm_tron_delegate(
         sender,
         resource,
         balance,
-        None,
+        duration,
         receiver,
         lock,
         ctx.primary_color,
+        duration_label=_(i18n_keys.LIST_KEY__LOCK_PERIOD_COLON),
     )
     await raise_if_cancelled(
         interact(ctx, screen, "confirm_tron_delegate", ButtonRequestType.ProtectCall)

@@ -3,7 +3,7 @@ from trezor.crypto.curve import secp256k1
 from trezor.crypto.hashlib import sha256
 from trezor.lvglui.scrs import lv
 from trezor.messages import TronSignedTx, TronSignTx
-from trezor.ui.layouts import confirm_final
+from trezor.ui.layouts import confirm_signing, show_transaction_signed
 
 from apps.common import paths
 from apps.common.keychain import Keychain, auto_keychain
@@ -44,6 +44,7 @@ async def sign_tx(
     signature = secp256k1.sign(seckey, data_hash, False)
 
     signature = signature[1:65] + bytes([(~signature[0] & 0x01) + 27])
+    await show_transaction_signed()
     return TronSignedTx(signature=signature, serialized_tx=raw_data)
 
 
@@ -63,12 +64,29 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             contract.transfer_contract.amount,
         )
     elif contract.trigger_smart_contract:
+        trigger = contract.trigger_smart_contract
         # check if TRC20 transfer/approval
-        data = contract.trigger_smart_contract.data
+        data = trigger.data
         action = None
 
         if data is None:
             raise wire.DataError("Invalid Tron contract call data")
+
+        if trigger.call_value:
+            await layout.require_confirm_tx(
+                ctx,
+                owner_address,
+                trigger.contract_address,
+                trigger.call_value,
+            )
+        if trigger.call_token_value:
+            await layout.require_confirm_trc10(
+                ctx,
+                owner_address,
+                trigger.contract_address,
+                trigger.asset_id,
+                trigger.call_token_value,
+            )
 
         if (
             data[:16]
@@ -82,16 +100,14 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             action = "Approve"
 
         if action == "Transfer":
-            token = tokens.token_by_address(
-                contract.trigger_smart_contract.contract_address
-            )
+            token = tokens.token_by_address(trigger.contract_address)
             recipient = address_base58(b"\x41" + data[16:36])
             value = int.from_bytes(data[36:68], "big")
 
             if token is tokens.UNKNOWN_TOKEN:
                 # unknown token, confirm contract address
                 await layout.require_confirm_unknown_token(
-                    ctx, contract.trigger_smart_contract.contract_address
+                    ctx, trigger.contract_address
                 )
 
             await layout.require_confirm_tx(
@@ -154,6 +170,7 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
             contract.delegate_resource_contract.balance,
             contract.delegate_resource_contract.receiver_address,
             contract.delegate_resource_contract.lock,
+            contract.delegate_resource_contract.lock_period,
         )
     elif contract.undelegate_resource_contract:
         await layout.require_confirm_undelegate(
@@ -184,9 +201,50 @@ async def _require_confirm_by_type(ctx, transaction, owner_address):
     if transaction.data and not skip_view_data:
         await layout.require_confirm_data(ctx, transaction.data, len(transaction.data))
 
-    await confirm_final(ctx, "TRON")
+    await confirm_signing(ctx, "TRON")
 
 
 def validate(msg: TronSignTx):
-    if None in (msg.contract,):
+    contract = msg.contract
+    if contract is None:
         raise wire.ProcessError("Some of the required fields are missing (contract)")
+
+    # Both confirmation and serialization must use the same contract variant.
+    variants = (
+        contract.transfer_contract,
+        contract.vote_witness_contract,
+        contract.freeze_balance_contract,
+        contract.unfreeze_balance_contract,
+        contract.withdraw_balance_contract,
+        contract.trigger_smart_contract,
+        contract.freeze_balance_v2_contract,
+        contract.unfreeze_balance_v2_contract,
+        contract.withdraw_expire_unfreeze_contract,
+        contract.delegate_resource_contract,
+        contract.undelegate_resource_contract,
+        contract.cancel_all_unfreeze_v2_contract,
+    )
+    if sum(variant is not None for variant in variants) != 1:
+        raise wire.DataError("Expected exactly one TRON contract type")
+
+    # The host message uses uint64; the signed TRON contract uses int64.
+    int64_max = 9_223_372_036_854_775_807
+    trigger = contract.trigger_smart_contract
+    if trigger:
+        call_value = trigger.call_value or 0
+        if not 0 <= call_value <= int64_max:
+            raise wire.DataError("Invalid TRON contract call value")
+
+        amount = trigger.call_token_value or 0
+        asset_id = trigger.asset_id or 0
+        if (
+            not 0 <= amount <= int64_max
+            or not 0 <= asset_id <= int64_max
+            or bool(amount) != bool(asset_id)
+        ):
+            raise wire.DataError("Invalid TRC10 amount or asset ID")
+
+    delegate = contract.delegate_resource_contract
+    if delegate and delegate.lock_period:
+        if not delegate.lock or not 0 <= delegate.lock_period <= int64_max:
+            raise wire.DataError("Invalid TRON delegation lock period")

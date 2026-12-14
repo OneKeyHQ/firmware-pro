@@ -124,15 +124,15 @@ int mnemonic_to_bits(const char *mnemonic, uint8_t *bits) {
 
   char current_word[10] = {0};
   uint32_t j = 0, ki = 0, bi = 0;
+  int result_bits = 0;
   uint8_t result[32 + 1] = {0};
 
-  memzero(result, sizeof(result));
   i = 0;
   while (mnemonic[i]) {
     j = 0;
     while (mnemonic[i] != ' ' && mnemonic[i] != 0) {
       if (j >= sizeof(current_word) - 1) {
-        return 0;
+        goto cleanup;
       }
       current_word[j] = mnemonic[i];
       i++;
@@ -144,23 +144,25 @@ int mnemonic_to_bits(const char *mnemonic, uint8_t *bits) {
     }
     int k = mnemonic_find_word(current_word);
     if (k < 0) {  // word not found
-      return 0;
+      goto cleanup;
     }
     for (ki = 0; ki < 11; ki++) {
-      if (k & (1 << (10 - ki))) {
-        result[bi / 8] |= 1 << (7 - (bi % 8));
-      }
+      result[bi / 8] |= (((uint32_t)k >> (10 - ki)) & 1U) << (7 - (bi % 8));
       bi++;
     }
   }
   if (bi != n * 11) {
-    return 0;
+    goto cleanup;
   }
   memcpy(bits, result, sizeof(result));
+  result_bits = n * 11;
+
+cleanup:
+  memzero(current_word, sizeof(current_word));
   memzero(result, sizeof(result));
 
   // returns amount of entropy + checksum BITS
-  return n * 11;
+  return result_bits;
 }
 
 int mnemonic_check(const char *mnemonic) {
@@ -234,21 +236,50 @@ void mnemonic_to_seed(const char *mnemonic, const char *passphrase,
 #endif
 }
 
-// binary search for finding the word in the wordlist
-int mnemonic_find_word(const char *word) {
-  int lo = 0, hi = BIP39_WORD_COUNT - 1;
-  while (lo <= hi) {
-    int mid = lo + (hi - lo) / 2;
-    int cmp = strcmp(word, BIP39_WORDLIST_ENGLISH[mid]);
-    if (cmp == 0) {
-      return mid;
+// This lookup performs the same accesses and comparisons for every padded
+// input. Branches caused by a wordlist entry's public length are intentional.
+// The public wrapper's NUL search remains length-dependent.
+static int mnemonic_find_word_padded(const uint8_t word[9]) {
+  uint32_t index = 0;
+  uint32_t found = 0;
+
+  for (uint32_t i = 0; i < BIP39_WORD_COUNT; i++) {
+    const char *candidate = BIP39_WORDLIST_ENGLISH[i];
+    size_t candidate_len = strlen(candidate);
+    uint32_t diff = 0;
+
+    for (size_t j = 0; j < 9; j++) {
+      uint32_t candidate_char = j < candidate_len ? (uint8_t)candidate[j] : 0;
+      diff |= candidate_char ^ word[j];
     }
-    if (cmp > 0) {
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
+
+    // diff is in [0, 255], so this is 1 only when all nine bytes match.
+    uint32_t match = (diff - 1U) >> 31;
+    uint32_t match_mask = 0U - match;
+    index = (index & ~match_mask) | (i & match_mask);
+    found |= match;
+  }
+
+  uint32_t found_mask = 0U - found;
+  return (int)((index + 1U) & found_mask) - 1;
+}
+
+int mnemonic_find_word(const char *word) {
+  uint8_t padded_word[9] = {0};
+
+  // Do not read a fixed nine-byte window from callers: short C strings may
+  // have no accessible storage past their NUL terminator.
+  for (size_t i = 0; i < sizeof(padded_word); i++) {
+    uint8_t character = word[i];
+    padded_word[i] = character;
+    if (character == 0) {
+      int index = mnemonic_find_word_padded(padded_word);
+      memzero(padded_word, sizeof(padded_word));
+      return index;
     }
   }
+
+  memzero(padded_word, sizeof(padded_word));
   return -1;
 }
 
@@ -333,8 +364,8 @@ uint32_t mnemonic_word_completion_mask(const char *prefix, int len,
   for (int i = 0; i < (is_slip39 ? SLIP39_WORD_COUNT : BIP39_WORD_COUNT); i++) {
     const char *word =
         is_slip39 ? SLIP39_WORDLIST[i] : BIP39_WORDLIST_ENGLISH[i];
-    if (strncmp(word, prefix, len) == 0 && word[len] >= 'a' &&
-        word[len] <= 'z') {
+    if (strncmp(word, prefix, len) == 0 && (size_t)len < strlen(word) &&
+        word[len] >= 'a' && word[len] <= 'z') {
       res |= 1 << (word[len] - 'a');
     }
   }

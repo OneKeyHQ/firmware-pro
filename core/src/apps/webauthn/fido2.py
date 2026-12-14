@@ -2115,7 +2115,7 @@ def cbor_get_assertion_sign(
         flags |= _AUTH_FLAG_ED
         encoded_extensions = cbor.encode(extensions)
 
-    ctr = cred.next_signature_counter()
+    ctr = cred.next_signature_counter() if user_presence else 0
 
     authenticator_data = (
         rp_id_hash + bytes([flags]) + ctr.to_bytes(4, "big") + encoded_extensions
