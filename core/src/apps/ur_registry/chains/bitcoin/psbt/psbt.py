@@ -425,9 +425,6 @@ class PartiallySignedInput:
             if self.prev_out is None:
                 raise Exception("Previous output's index is required in PSBTv2")
 
-    def is_finalized(self) -> bool:
-        return bool(self.final_script_sig) or not self.final_script_witness.is_null()
-
     def serialize(self) -> bytes:
         """
         Serialize this PSBT input
@@ -448,7 +445,7 @@ class PartiallySignedInput:
             tx = self.witness_utxo.serialize()
             r += ser_string(tx)
 
-        if not self.is_finalized():
+        if len(self.final_script_sig) == 0 and self.final_script_witness.is_null():
             for pubkey, sig in sorted(self.partial_sigs.items()):
                 r += ser_string(
                     ser_compact_size(PartiallySignedInput.PSBT_IN_PARTIAL_SIG) + pubkey

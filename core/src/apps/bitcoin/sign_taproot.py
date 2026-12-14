@@ -77,18 +77,6 @@ async def sign_taproot(
         if not is_wit or wit_ver != 1:
             raise wire.DataError("Only taproot input is allowed")
         total_in += amount
-        sig_hasher.add_input(
-            txi=TxInput(
-                prev_hash=bytes(reversed(input.prev_txid)),
-                prev_index=input.prev_out,
-                sequence=input.sequence,
-                amount=amount,
-            ),
-            script_pubkey=scriptPub,
-        )
-
-        if input.is_finalized():
-            continue
         for key, (_, origin) in input.tap_bip32_paths.items():
             if origin.fingerprint != master_fp:
                 if __debug__:
@@ -114,8 +102,17 @@ async def sign_taproot(
                 if not contains_script_path_spending:
                     contains_script_path_spending = True
 
+        sig_hasher.add_input(
+            txi=TxInput(
+                prev_hash=bytes(reversed(input.prev_txid)),
+                prev_index=input.prev_out,
+                sequence=input.sequence,
+                amount=amount,
+            ),
+            script_pubkey=scriptPub,
+        )
     if account is None:
-        raise wire.DataError("No signable Taproot inputs")
+        raise wire.DataError("Invalid PSBT, no tap_bip32_paths present")
     ctx.primary_color, ctx.icon_path = (
         lv.color_hex(coin.primary_color),
         f"A:/res/{coin.icon}",
@@ -220,8 +217,6 @@ async def sign_taproot(
     await confirm_signing(ctx, coin.coin_name)
 
     for i, input in enumerate(psbt.inputs):
-        if input.is_finalized():
-            continue
         for key, (_, origin) in input.tap_bip32_paths.items():
             if not input.tap_scripts:
                 script_path_spending = False
