@@ -1,8 +1,6 @@
 from collections import namedtuple
-from ubinascii import hexlify
 
 from trezor import wire
-from trezor.strings import format_amount
 
 from ..publickey import PublicKey
 from ._layouts.system_instructions import (
@@ -258,29 +256,10 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             space=parsed_data.space,
             program_id=parsed_data.program_id,
         )
-        await _confirm_properties(
-            ctx,
-            "Create account",
-            [
-                ("Funding account:", str(_params.from_pubkey)),
-                ("New account:", str(_params.new_account_pubkey)),
-                ("Amount:", format_amount(_params.lamports, 9) + " SOL"),
-                ("Space:", str(_params.space) + " bytes"),
-                ("Owner program:", str(_params.program_id)),
-            ],
-        )
     elif instruction_type == InstructionType.ASSIGN:
         parsed_data = ASSIGN_LAYOUT.parse(data)
         _params = AssignParams(
             account_pubkey=accounts[0], program_id=parsed_data.program_id
-        )
-        await _confirm_properties(
-            ctx,
-            "Assign account",
-            [
-                ("Account:", str(_params.account_pubkey)),
-                ("Owner:", str(_params.program_id)),
-            ],
         )
     elif instruction_type == InstructionType.TRANSFER:
         parsed_data = TRANSFER_LAYOUT.parse(data)
@@ -301,19 +280,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             lamports=parsed_data.lamports,
             space=parsed_data.space,
             program_id=parsed_data.program_id,
-        )
-        await _confirm_properties(
-            ctx,
-            "Create account with seed",
-            [
-                ("Funding account:", str(_params.from_pubkey)),
-                ("New account:", str(_params.new_account_pubkey)),
-                ("Base:", str(_params.base_pubkey)),
-                ("Seed (hex):", "0x" + hexlify(_params.seed.encode()).decode()),
-                ("Amount:", format_amount(_params.lamports, 9) + " SOL"),
-                ("Space:", str(_params.space) + " bytes"),
-                ("Owner program:", str(_params.program_id)),
-            ],
         )
     elif instruction_type == InstructionType.ADVANCE_NONCE_ACCOUNT:
         _params = AdvanceNonceParams(
@@ -342,14 +308,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
     elif instruction_type == InstructionType.ALLOCATE:
         parsed_data = ALLOCATE_LAYOUT.parse(data)
         _params = AllocateParams(account_pubkey=accounts[0], space=parsed_data.space)
-        await _confirm_properties(
-            ctx,
-            "Allocate account",
-            [
-                ("Account:", str(_params.account_pubkey)),
-                ("Space:", str(_params.space) + " bytes"),
-            ],
-        )
     elif instruction_type == InstructionType.ALLOCATE_WITH_SEED:
         parsed_data = ALLOCATE_WITH_SEED_LAYOUT.parse(data)
         _params = AllocateWithSeedParams(
@@ -359,17 +317,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             space=parsed_data.space,
             program_id=parsed_data.program_id,
         )
-        await _confirm_properties(
-            ctx,
-            "Allocate account with seed",
-            [
-                ("Account:", str(_params.account_pubkey)),
-                ("Base:", str(_params.base_pubkey)),
-                ("Seed (hex):", "0x" + hexlify(_params.seed.encode()).decode()),
-                ("Space:", str(_params.space) + " bytes"),
-                ("Owner:", str(_params.program_id)),
-            ],
-        )
     elif instruction_type == InstructionType.ASSIGN_WITH_SEED:
         parsed_data = ASSIGN_WITH_SEED_LAYOUT.parse(data)
         _params = AssignWithSeedParams(
@@ -377,17 +324,7 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             base_pubkey=parsed_data.base,
             seed=parsed_data.seed,
             program_id=parsed_data.program_id,
-        )
-        await _confirm_properties(
-            ctx,
-            "Assign account with seed",
-            [
-                ("Account:", str(_params.account_pubkey)),
-                ("Base:", str(_params.base_pubkey)),
-                ("Seed (hex):", "0x" + hexlify(_params.seed.encode()).decode()),
-                ("Owner:", str(_params.program_id)),
-            ],
-        )
+        )  # noqa: F841
     elif instruction_type == InstructionType.TRANSFER_WITH_SEED:
         parsed_data = TRANSFER_WITH_SEED_LAYOUT.parse(data)
         _params = TransferWithSeedParams(  # noqa: F841
@@ -401,12 +338,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
     else:
 
         raise wire.DataError(f"Unknown instruction type: {instruction_type}")
-
-
-async def _confirm_properties(ctx, title, props):
-    from trezor.ui.layouts import confirm_properties
-
-    await confirm_properties(ctx, "solana_system", title, props)
 
 
 async def sol_transaction_confirm(

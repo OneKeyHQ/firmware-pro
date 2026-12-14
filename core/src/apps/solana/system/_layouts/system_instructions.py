@@ -141,7 +141,7 @@ class ALLOCATE_WITH_SEED_LAYOUT(
         base = PublicKey(data[:32])
         seed_len = struct.unpack("<Q", data[32:40])[0]
         seed = data[40 : 40 + seed_len]
-        (space,) = struct.unpack("<Q", data[40 + seed_len : 40 + seed_len + 8])
+        space = struct.unpack("<Q", data[40 + seed_len : 40 + seed_len + 8])
         program_id = PublicKey(data[40 + seed_len + 8 : 40 + seed_len + 8 + 32])
         return ALLOCATE_WITH_SEED_LAYOUT(
             base=base,
