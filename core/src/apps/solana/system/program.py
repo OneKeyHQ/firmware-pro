@@ -245,30 +245,13 @@ TransferWithSeedParams = namedtuple(
 )
 
 
-def _parse_with_seed(layout, data: bytes, trailing_size: int):
-    # Base public key, u64 seed length, seed, then the instruction-specific fields.
-    if (
-        len(data) < 40
-        or int.from_bytes(data[32:40], "little") > len(data) - 40 - trailing_size
-    ):
-        raise wire.DataError("Truncated system instruction with seed")
-    try:
-        return layout.parse(data)
-    except ValueError:
-        raise wire.DataError("Invalid system instruction with seed")
-
-
 async def parse(
     ctx: wire.Context, accounts: list[PublicKey], data: bytes, fee_payer: PublicKey
 ) -> None:
-    if len(data) < 4:
-        raise wire.DataError("Truncated system instruction")
     system_instruction = SYSTEM_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = system_instruction.instruction_type
     data = system_instruction.args
     if instruction_type == InstructionType.CREATE_ACCOUNT:
-        if len(accounts) < 2 or len(data) < 48:
-            raise wire.DataError("Invalid system instruction")
         parsed_data = CREATE_ACCOUNT_LAYOUT.parse(data)
         _params = CreateAccountParams(  # noqa: F841
             from_pubkey=accounts[0],
@@ -289,8 +272,6 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.ASSIGN:
-        if len(accounts) < 1 or len(data) < 32:
-            raise wire.DataError("Invalid system instruction")
         parsed_data = ASSIGN_LAYOUT.parse(data)
         _params = AssignParams(
             account_pubkey=accounts[0], program_id=parsed_data.program_id
@@ -304,8 +285,6 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.TRANSFER:
-        if len(accounts) < 2 or len(data) < 8:
-            raise wire.DataError("Invalid system instruction")
         parsed_data = TRANSFER_LAYOUT.parse(data)
         transfer_params = TransferParams(
             from_pubkey=accounts[0],
@@ -315,9 +294,7 @@ async def parse(
         await sol_transaction_confirm(ctx, transfer_params, fee_payer)
 
     elif instruction_type == InstructionType.CREATE_ACCOUNT_WITH_SEED:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid system instruction accounts")
-        parsed_data = _parse_with_seed(CREATE_ACCOUNT_WITH_SEED_LAYOUT, data, 48)
+        parsed_data = CREATE_ACCOUNT_WITH_SEED_LAYOUT.parse(data)
         _params = CreateAccountWithSeedParams(
             from_pubkey=accounts[0],
             new_account_pubkey=accounts[1],
@@ -355,7 +332,7 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.WITHDRAW_NONCE_ACCOUNT:
-        if len(accounts) < 5 or len(data) < 8:
+        if len(accounts) < 5:
             raise wire.DataError("Invalid withdraw nonce accounts")
         parsed_data = WITHDRAW_NONCE_ACCOUNT_LAYOUT.parse(data)
         _params = WithdrawNonceParams(
@@ -408,8 +385,6 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.ALLOCATE:
-        if len(accounts) < 1 or len(data) < 8:
-            raise wire.DataError("Invalid system instruction")
         parsed_data = ALLOCATE_LAYOUT.parse(data)
         _params = AllocateParams(account_pubkey=accounts[0], space=parsed_data.space)
         await _confirm_properties(
@@ -421,9 +396,7 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.ALLOCATE_WITH_SEED:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid system instruction accounts")
-        parsed_data = _parse_with_seed(ALLOCATE_WITH_SEED_LAYOUT, data, 40)
+        parsed_data = ALLOCATE_WITH_SEED_LAYOUT.parse(data)
         _params = AllocateWithSeedParams(
             account_pubkey=accounts[0],
             base_pubkey=parsed_data.base,
@@ -443,9 +416,7 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.ASSIGN_WITH_SEED:
-        if len(accounts) < 2:
-            raise wire.DataError("Invalid system instruction accounts")
-        parsed_data = _parse_with_seed(ASSIGN_WITH_SEED_LAYOUT, data, 32)
+        parsed_data = ASSIGN_WITH_SEED_LAYOUT.parse(data)
         _params = AssignWithSeedParams(
             account_pubkey=accounts[0],
             base_pubkey=parsed_data.base,
@@ -463,8 +434,8 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.TRANSFER_WITH_SEED:
-        if len(accounts) < 3 or len(data) < 16:
-            raise wire.DataError("Invalid transfer with seed instruction")
+        if len(accounts) < 3:
+            raise wire.DataError("Invalid transfer with seed accounts")
         try:
             parsed_data = TRANSFER_WITH_SEED_LAYOUT.parse(data)
         except ValueError:

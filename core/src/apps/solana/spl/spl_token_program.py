@@ -329,30 +329,9 @@ async def parse(
     fee_payer: PublicKey,
     ata_details: list[SolanaTxATADetails] | None = None,
 ) -> None:
-    if not data:
-        raise wire.DataError("Truncated SPL token instruction")
     spl_token_instruction_layout = TOKEN_INSTRUCTIONS_LAYOUT.parse(data)
     instruction_type = spl_token_instruction_layout.instruction_type
     data = spl_token_instruction_layout.args
-    if instruction_type in (InstructionType.TRANSFER2, InstructionType.APPROVE2):
-        if len(accounts) < 4:
-            raise wire.DataError("Invalid SPL token accounts")
-    elif (
-        instruction_type
-        in (
-            InstructionType.TRANSFER,
-            InstructionType.APPROVE,
-            InstructionType.MINT_TO,
-            InstructionType.BURN,
-            InstructionType.FREEZE_ACCOUNT,
-            InstructionType.THAW_ACCOUNT,
-            InstructionType.MINT_TO2,
-            InstructionType.BURN2,
-        )
-        and len(accounts) < 3
-    ):
-        raise wire.DataError("Invalid SPL token accounts")
-
     if instruction_type == InstructionType.INITIALIZE_MINT:
         if len(accounts) < 2:
             raise wire.DataError("Invalid InitializeMint accounts")
@@ -399,8 +378,6 @@ async def parse(
             ],
         )
     elif instruction_type == InstructionType.INITIALIZE_MULTISIG:
-        if not data or not 1 <= data[0] <= len(accounts) - 2 <= 11:
-            raise wire.DataError("Invalid SPL multisig instruction")
         parsed_data = INITIALIZE_MULTISIG_LAYOUT.parse(data)
         params = InitializeMultisigParams(
             multisig=accounts[0],
