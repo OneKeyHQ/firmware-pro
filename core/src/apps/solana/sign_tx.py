@@ -82,10 +82,7 @@ async def sign_tx(
     )
     ctx.primary_color, ctx.icon_path = lv.color_hex(PRIMARY_COLOR), ICON
 
-    use_turbomode = device.is_turbomode_enabled() and not isinstance(
-        ctx, wire.QRContext
-    )
-    if use_turbomode:
+    if device.is_turbomode_enabled() and not isinstance(ctx, wire.QRContext):
         from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
         from trezor.ui.layouts.lvgl import confirm_turbo
 
@@ -150,14 +147,10 @@ async def sign_tx(
                         ),
                     ],
                 )
-        from trezor.ui.layouts import confirm_signing
+        from trezor.ui.layouts import confirm_final
 
-        await confirm_signing(ctx, "SOL")
+        await confirm_final(ctx, "SOL")
     signature = ed25519.sign(node.private_key(), msg.raw_tx)
-    if not use_turbomode:
-        from trezor.ui.layouts import show_transaction_signed
-
-        await show_transaction_signed()
     return SolanaSignedTx(signature=signature)
 
 
