@@ -113,8 +113,10 @@ async def sign_tx(
                 elif program_id == SPL_TOKEN_PROGRAM_ID:
                     from .spl.spl_token_program import parse
 
-                    ata_details = msg.extra_info.ata_details if msg.extra_info else None
-                    await parse(ctx, accounts, i.data, fee_payer, ata_details)
+                    if msg.extra_info:
+
+                        ctx.extra = msg.extra_info.ata_details
+                    await parse(ctx, accounts, i.data, fee_payer)
                 elif program_id == SPL_ASSOCIATED_TOKEN_ACCOUNT_PROGRAM_ID:
                     from .spl.ata_program import parse
 
