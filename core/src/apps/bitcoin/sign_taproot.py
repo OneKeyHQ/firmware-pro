@@ -200,9 +200,9 @@ async def sign_taproot(
     spending = total_in - change_out
     await layout.confirm_total(ctx, spending, fee, 0, coin, AmountUnit.BITCOIN)
 
-    from trezor.ui.layouts import confirm_signing, show_transaction_signed
+    from trezor.ui.layouts import confirm_final
 
-    await confirm_signing(ctx, coin.coin_name)
+    await confirm_final(ctx, coin.coin_name)
 
     for i, input in enumerate(psbt.inputs):
         for key, (_, origin) in input.tap_bip32_paths.items():
@@ -239,6 +239,4 @@ async def sign_taproot(
                     raise RuntimeError("Missing leaf hash")
                 input.tap_script_sigs[(key, leaf_hash)] = signature
 
-    result = SignedPsbt(psbt=psbt.serialize())
-    await show_transaction_signed()
-    return result
+    return SignedPsbt(psbt=psbt.serialize())
