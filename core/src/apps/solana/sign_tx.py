@@ -95,9 +95,6 @@ async def sign_tx(
             message_hex = decode_message(sha256(msg.raw_tx).digest())
             await confirm_sol_blinding_sign(ctx, str(fee_payer), message_hex)
         else:
-            from .fees import get_maximum_priority_fee
-
-            maximum_priority_fee = get_maximum_priority_fee(message)
             # enumerate instructions in message
             for i in message.instructions:
                 program_id = accounts_keys[i.program_id_index]
@@ -129,23 +126,6 @@ async def sign_tx(
             # #     raise wire.ProcessError("Vote program not support for now")
             # else:
             #     print("Unknown instruction detached")
-            if maximum_priority_fee:
-                from trezor.lvglui.i18n import gettext as _, keys as i18n_keys
-                from trezor.strings import format_amount
-                from trezor.ui.layouts import confirm_properties
-
-                await confirm_properties(
-                    ctx,
-                    "solana_priority_fee",
-                    _(i18n_keys.TITLE__CONFIRM_FEE),
-                    [
-                        (_(i18n_keys.LIST_KEY__FEE_PAYER__COLON), str(fee_payer)),
-                        (
-                            "Maximum priority fee:",
-                            format_amount(maximum_priority_fee, 9) + " SOL",
-                        ),
-                    ],
-                )
         from trezor.ui.layouts import confirm_final
 
         await confirm_final(ctx, "SOL")
