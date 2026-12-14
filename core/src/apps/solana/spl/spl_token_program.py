@@ -392,15 +392,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             signers=accounts[3:] if len(accounts) > 3 else [],
             amount=parsed_data.amount,
         )
-        await _confirm_token_action(
-            ctx,
-            "Mint",
-            params.mint,
-            params.dest,
-            params.mint_authority,
-            params.signers,
-            params.amount,
-        )
     elif instruction_type == InstructionType.BURN:
         parsed_data = AMOUNT_LAYOUT.parse(data)
         params = BurnParams(
@@ -409,15 +400,6 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             owner=accounts[2],
             signers=accounts[3:] if len(accounts) > 3 else [],
             amount=parsed_data.amount,
-        )
-        await _confirm_token_action(
-            ctx,
-            "Burn",
-            params.mint,
-            params.account,
-            params.owner,
-            params.signers,
-            params.amount,
         )
     elif instruction_type == InstructionType.CLOSE_ACCOUNT:
         params = CloseAccountParams(
@@ -433,28 +415,12 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             authority=accounts[2],
             multi_signers=accounts[3:] if len(accounts) > 3 else [],
         )
-        await _confirm_token_action(
-            ctx,
-            "Freeze",
-            params.mint,
-            params.account,
-            params.authority,
-            params.multi_signers,
-        )
     elif instruction_type == InstructionType.THAW_ACCOUNT:
         params = ThawAccountParams(
             account=accounts[0],
             mint=accounts[1],
             authority=accounts[2],
             multi_signers=accounts[3:] if len(accounts) > 3 else [],
-        )
-        await _confirm_token_action(
-            ctx,
-            "Thaw",
-            params.mint,
-            params.account,
-            params.authority,
-            params.multi_signers,
         )
     elif instruction_type == InstructionType.TRANSFER2:
         parsed_data = AMOUNT2_LAYOUT.parse(data)
@@ -519,35 +485,15 @@ async def parse(ctx: wire.Context, accounts: list[PublicKey], data: bytes) -> No
             amount=parsed_data.amount,
             decimals=parsed_data.decimals,
         )
-        await _confirm_token_action(
-            ctx,
-            "Mint Checked",
-            params.mint,
-            params.dest,
-            params.mint_authority,
-            params.signers,
-            params.amount,
-            params.decimals,
-        )
     elif instruction_type == InstructionType.BURN2:
         parsed_data = AMOUNT2_LAYOUT.parse(data)
         params = Burn2Params(
-            account=accounts[0],
-            mint=accounts[1],
+            mint=accounts[0],
+            account=accounts[1],
             owner=accounts[2],
             signers=accounts[3:] if len(accounts) > 3 else [],
             amount=parsed_data.amount,
             decimals=parsed_data.decimals,
-        )
-        await _confirm_token_action(
-            ctx,
-            "Burn Checked",
-            params.mint,
-            params.account,
-            params.owner,
-            params.signers,
-            params.amount,
-            params.decimals,
         )
     elif instruction_type == InstructionType.SYNC_NATIVE:
         # update wrapped SOL balance
@@ -584,25 +530,3 @@ async def _confirm_approve(ctx, params, action, mint=None, decimals=None):
         props.append(("Signers:", ", ".join(str(signer) for signer in params.signers)))
 
     await confirm_properties(ctx, "spl_approve", "Token approval", props)
-
-
-async def _confirm_token_action(
-    ctx, action, mint, account, authority, signers, amount=None, decimals=None
-):
-    from trezor.ui.layouts import confirm_properties
-
-    props = [
-        ("Action:", action),
-        ("Mint:", str(mint)),
-        ("Account:", str(account)),
-        ("Authority:", str(authority)),
-    ]
-    if amount is not None:
-        label = "Amount (base units):"
-        value = str(amount)
-        if decimals is not None:
-            label, value = "Amount:", format_amount(amount, decimals) + " tokens"
-        props.append((label, value))
-    if signers:
-        props.append(("Signers:", ", ".join(str(signer) for signer in signers)))
-    await confirm_properties(ctx, "spl_token", "Token operation", props)
