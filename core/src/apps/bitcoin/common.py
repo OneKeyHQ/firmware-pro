@@ -49,8 +49,6 @@ class SigHashType(IntEnum):
 
 # The number of bip32 levels used in a wallet (chain and address)
 BIP32_WALLET_DEPTH = const(2)
-# Limit silent change to addresses discoverable during recovery.
-BIP32_MAX_LAST_ELEMENT = const(1_000_000)
 
 # Bitcoin opcodes
 OP_0 = const(0x00)

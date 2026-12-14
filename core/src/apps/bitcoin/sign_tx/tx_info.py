@@ -48,6 +48,10 @@ if TYPE_CHECKING:
 # The chain id used for change.
 _BIP32_CHANGE_CHAIN = const(1)
 
+# The maximum allowed change address. This should be large enough for normal
+# use and still allow to quickly brute-force the correct BIP32 path.
+_BIP32_MAX_LAST_ELEMENT = const(1_000_000)
+
 # Setting nSequence to this value for every input in a transaction disables nLockTime.
 _SEQUENCE_FINAL = const(0xFFFF_FFFF)
 
@@ -121,7 +125,7 @@ class TxInfoBase:
             self.wallet_path.output_matches(txo)
             and len(txo.address_n) >= BIP32_WALLET_DEPTH
             and txo.address_n[-2] <= _BIP32_CHANGE_CHAIN
-            and txo.address_n[-1] <= common.BIP32_MAX_LAST_ELEMENT
+            and txo.address_n[-1] <= _BIP32_MAX_LAST_ELEMENT
             and txo.amount > 0
             and validate_path_against_script_type(
                 self.coin,
